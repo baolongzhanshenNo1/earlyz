@@ -1,0 +1,89 @@
+[project]
+name = "earlyz"
+version = "2.0.0"
+description = "早睡 (EarlyZ) — 本地 Word 格式编译与排版引擎（Format Compiler 3.2）"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+keywords = ["thesis", "docx", "generation", "typesetting"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Education",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+]
+
+dependencies = [
+    "python-docx",
+    "PyYAML",
+    "lxml",
+    "pypdfium2==5.13.0",
+    "click",
+    "rich",
+    "httpx",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=1.0",
+    "respx>=0.23",
+    "ruff>=0.12.0",
+    "pre-commit>=4.0",
+]
+
+[project.scripts]
+earlyz = "cli_new:cli"
+
+[tool.setuptools]
+py-modules = ["cli_new"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["earlyz*", "pipeline*"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # Pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "UP",  # pyupgrade
+]
+ignore = [
+    "E501",   # line too long (handled by formatter)
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["generator", "enforce", "tests"]
+
+[tool.ruff.format]
+quote-style = "single"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+    "-v",
+    "--tb=short",
+    "--strict-markers",
+    "--disable-warnings",
+]
+markers = [
+    "com: 需要 Word COM / LibreOffice，全局串行",
+    "slow: 耗时较长，可按需排除",
+    "integration: 跨模块端到端",
+]

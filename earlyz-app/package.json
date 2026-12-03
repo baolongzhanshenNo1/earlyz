@@ -1,0 +1,16 @@
+{
+  "name": "earlyz-app",
+  "version": "0.1.93",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "node scripts/tauri-wrapper.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.11.4"
+  },
+  "engines": {
+    "node": "^22.18.0 || >=24.12.0"
+  },
+  "license": "AGPL-3.0-only"
+}

@@ -1,0 +1,29 @@
+# Dependencies and generated bundles
+node_modules/
+dist/
+src-tauri/target/
+
+# Tauri updater signing material — never commit
+.tauri-updater-key
+.tauri-updater-key.pub
+*.sig
+latest.json
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+.hermes/desktop-attachments/
+
+**/.hermes/

@@ -1,0 +1,67 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+**/.tauri-updater-key
+**/.tauri-updater-key.pub
+**/config/.secure/
+config/settings.json
+config/llm_config.json
+
+# Generated update signing metadata (publish from release workspace, never Git)
+*.sig
+latest.json
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Node / Tauri build output
+node_modules/
+dist/
+target/
+**/src-tauri/target/
+
+# Local diagnostics and generated artifacts
+tests/_table_dump.json
+tests/_table_test_output/
+
+# Issue 工作流本机运行态（锁 / 门禁日志 / worktree 指针）
+.wf/
+
+# Local DocMind runtime data and Hermes desktop attachments
+uploads/
+.hermes/desktop-attachments/
+earlyz-app/dev/
+
+# 运行日志与产物备份（2026-08-17）
+startup.log
+output/*.earlyz_backup_*
+output/_compile/
+# 2026-08-27 整目录排除：output/ 是运行时产物目录（调试残留 tx_*/p3fix_* 等不进 git）
+output/
+output/_tools_pieces.json
+output/.earlyz_history/
+scripts/acceptance_*.log
+tx_*.docx
+tx_*.json
+two_col*.docx
+*.pyc
+tx_*.pdf
+zaoshu.db
+build-nuitka/*.dist/
+build-nuitka/*.build/
+docmind-cpp-shell/**/Release/
+*.pch
+
+output/
+startup.log
+nuitka-crash-report.xml

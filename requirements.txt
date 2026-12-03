@@ -1,0 +1,7 @@
+python-docx
+PyYAML
+lxml
+pypdfium2==5.13.0
+click
+pytest
+matplotlib

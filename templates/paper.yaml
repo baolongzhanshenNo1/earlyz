@@ -1,0 +1,61 @@
+# 学术论文模板
+# EarlyZ_Rename_UI 2.0 Template System
+
+name: "学术论文模板"
+description: "适用于期刊/会议论文，无封面声明，直接从摘要开始"
+
+page:
+  size: A4
+  margins:
+    top: 2.54
+    bottom: 2.54
+    left: 3.18
+    right: 3.18
+
+fonts:
+  heading:
+    name: "黑体"
+    size: 14
+    bold: true
+  body:
+    name: "宋体"
+    size: 12
+  abstract_title:
+    name: "黑体"
+    size: 14
+    bold: true
+  header_footer:
+    name: "宋体"
+    size: 9
+
+sections:
+  abstract_cn:
+    header: "{paper_title}"
+    footer: centered
+    page_number: { format: arabic, start: 1 }
+    break: nextPage
+
+  abstract_en:
+    header: "{paper_title}"
+    footer: centered
+    page_number: { format: arabic, continue: true }
+    break: nextPage
+
+  body:
+    header: "{paper_title}"
+    footer: centered
+    page_number: { format: arabic, continue: true }
+    break: nextPage
+    heading_numbering: true
+
+  references:
+    header: "{paper_title}"
+    footer: centered
+    page_number: { format: arabic, continue: true }
+    break: nextPage
+
+  acknowledgments:
+    header: "{paper_title}"
+    footer: centered
+    page_number: { format: arabic, continue: true }
+    break: nextPage

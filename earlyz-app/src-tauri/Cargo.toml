@@ -1,0 +1,64 @@
+[package]
+name = "app"
+version = "0.1.93"
+description = "EarlyZ_Rename_UI Desktop Agent — 文档排版管理平台"
+authors = ["EarlyZ_Rename_UI"]
+license = "AGPL-3.0-only"
+repository = ""
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.6.3", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+tauri = { version = "2.11.3", features = ["tray-icon"] }
+tauri-plugin-updater = "2"
+tauri-plugin-log = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-process = "2"
+
+# 系统路径/用户数据
+dirs-next = "2"
+zip = "0.6"
+
+# HTTP 下载 (LibreOffice Portable)
+ureq = "2"
+
+# 增量更新：zstd 补丁解码（--patch-from 等价）+ 清单验签
+zstd = "0.11"
+minisign-verify = "0.2"
+
+# tar.gz 解压 (Python standalone + venv)
+flate2 = "1"
+tar = "0.4"
+
+# URL解析与可信下载源校验
+url = "2"
+
+# 本地存储
+rusqlite = { version = "0.31", features = ["bundled"] }
+
+# 加密
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.8"
+base64 = "0.22"
+
+# Windows DPAPI
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Win32_Security_Cryptography", "Win32_System_Memory"] }
+
+# 设备指纹
+whoami = "1"

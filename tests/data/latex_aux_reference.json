@@ -1,0 +1,70 @@
+{
+ "_source": "TeX Live 2026 编译 5 套学位论文模板（<journal-corpus-root>/Latex/学位论文）所得 .aux 的 \\newlabel 编号；去掉 @cref/LastPage/内部键。L2 编号以此为裁判。",
+ "projects": {
+  "xaut-thesis-template": {
+   "main": "main.tex",
+   "labels": {
+    "eq:young": "2-1",
+    "fig:framework": "2-1",
+    "tab:perf": "2-1"
+   }
+  },
+  "SJTUThesis": {
+   "main": "main.tex",
+   "labels": {
+    "algo:algorithm": "3.1",
+    "chap:symb": "",
+    "eq:res": "2.7",
+    "eq:resthm": "2.8",
+    "fig:SRR": "3.2",
+    "fig:bisubcaptionbox": "3.6",
+    "fig:energy-distrib": "3.1",
+    "fig:flow_chart": "B.1",
+    "fig:parallel1": "3.3",
+    "fig:parallel2": "3.4",
+    "fig:subfigure": "3.5",
+    "tab:firstone": "3.1",
+    "tab:footnote": "3.2",
+    "tab:performance": "3.3",
+    "thm:res": "2.1"
+   }
+  },
+  "thuthesis": {
+   "main": "thuthesis-example.tex",
+   "labels": {
+    "alg1": "2.1",
+    "eq:appendix-equation": "A.1",
+    "eq:example": "3.1",
+    "fig:appendix-figure": "A.1",
+    "fig:example": "2.1",
+    "fig:multi-image": "2.2",
+    "fig:subfig-a": "2.2(a)",
+    "fig:subfig-b": "2.2(b)",
+    "tab:appendix-table": "A.1",
+    "tab:longtable": "2.3",
+    "tab:three-line": "2.1",
+    "tab:three-part-table": "2.2"
+   }
+  },
+  "ustcthesis": {
+   "main": "main.tex",
+   "labels": {
+    "alg:euclid": "2.1",
+    "eq:align_1": "3.2",
+    "eq:align_2": "3.3",
+    "eq:example": "3.1",
+    "fig:example": "2.1",
+    "fig:subfigures": "2.2",
+    "tab:example": "2.1",
+    "tab:long-table": "2.3",
+    "tab:table-with-notes": "2.2"
+   }
+  },
+  "fduthesis": {
+   "main": "docs/main.tex",
+   "labels": {
+    "fig:stern-gerlach-experiment": "2-1"
+   }
+  }
+ }
+}
