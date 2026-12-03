@@ -7,6 +7,7 @@ on:
     types: [opened, synchronize, closed]
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
   statuses: write
@@ -27,7 +28,7 @@ jobs:
           path-to-signatures: 'signatures/version1/cla.json'
           path-to-document: 'https://github.com/baolongzhanshenNo1/earlyz/blob/main/CLA.md'
           branch: 'cla-signatures'
-          allowlist: 'baolongzhanshenNo1,dependabot[bot],github-actions[bot]'
+          allowlist: 'baolongzhanshenNo1,baolongzhanshen,dependabot[bot],github-actions[bot]'
           custom-notsigned-prcomment: >-
             感谢贡献！首次提交 PR 需要签署 CLA。请阅读
             [CLA.md](https://github.com/baolongzhanshenNo1/earlyz/blob/main/CLA.md)，
