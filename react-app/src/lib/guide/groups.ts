@@ -2,7 +2,7 @@
 //
 // 锚点约定：目标元素加 data-guide="<anchor>"；播放时 document.querySelector 定位。
 // 组与路由：work/hist/subs/sett/acct 挂路由；result 不挂路由——由「结果卡首次出现」触发。
-// 卡型分叉：byokOnly/cloudOnly 步在播放前按 cardType 过滤（设置组模型步 = 两条互斥的
+// 引擎分叉（2026-12-05 起按引擎模式，不看卡型）：byokOnly/cloudOnly 步在播放前按 cardType 过滤（设置组模型步 = 两条互斥的
 //   variant key，取整步替换语义，见 visibleSteps 的 variant 处理）。
 import type { GuideCardType } from "@/stores/guide";
 
@@ -11,7 +11,7 @@ export interface GuideStepDef {
   anchor: string;
   /** i18n key 前缀：<key>.h（标题）/ <key>.p（正文）；variant 步另见 keyByCard */
   key: string;
-  /** 仅本地卡（BYOK）可见 */
+  /** 仅本地引擎（用自己的 Key）可见 */
   byokOnly?: boolean;
   /** 仅云端卡可见 */
   cloudOnly?: boolean;
@@ -34,7 +34,7 @@ export const GUIDE_GROUPS: GuideGroupDef[] = [
     id: "work",
     route: "/",
     steps: [
-      // 本地卡前置：先填 Key（云端卡用户过滤掉此步）
+      // 本地引擎前置：先填 Key（云端引擎用户过滤掉此步）
       { anchor: "a-settings", key: "guide.work.byok0", byokOnly: true },
       { anchor: "a-input", key: "guide.work.1" },
       { anchor: "a-upload", key: "guide.work.2" },

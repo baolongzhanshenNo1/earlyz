@@ -218,6 +218,8 @@ def test_scan_form_success_is_not_flipped_to_failure_when_finish_times_out(tmp_p
     monkeypatch.setattr(server, "get_client_for_mode", lambda *_args, **_kwargs: object())
     handler._start_llm_task = lambda *_args: {"status": "active"}
     handler._effective_engine_mode = lambda: "cloud"
+    # EZI-0080：云端路径要求真实登录态（do_POST 的闸门会先设置 _access_user）
+    handler._access_user = {"id": 7}
 
     def finish(_token, _task_id, success):
         finish_calls.append(success)

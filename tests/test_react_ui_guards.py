@@ -57,3 +57,55 @@ def test_sidebar_geometry_contract():
     assert 'role="separator"' in SIDEBAR, "侧栏拖宽手柄丢失"
     assert "earlyz.sidebar.w" in SIDEBAR and "earlyz.sidebar.collapsed" in SIDEBAR, \
         "侧栏几何持久化键丢失"
+
+
+def test_local_token_header_is_wired():
+    """EZI-0080：本地能力免登录靠本机 token——壳注入 env、前端随请求带 X-Local-Token。
+
+    摆回任一处（api.ts 的 getLocalToken/authHeaders、lib.rs 的 env 注入）该钉子必红。
+    """
+    api = (ROOT / "react-app/src/lib/api.ts").read_text(encoding="utf-8")
+    shell = (ROOT / "earlyz-app/src-tauri/src/lib.rs").read_text(encoding="utf-8")
+    assert "X-Local-Token" in api, "前端 authHeaders 丢了本机 token 头（本地端点会退回归登录闸门）"
+    assert "get_local_token" in api, "前端没有从 Tauri 取本机 token"
+    assert '.env("EARLYZ_LOCAL_TOKEN", local_api_token)' in shell, "壳没有把本机 token 注入引擎"
+    assert "fn get_local_token" in shell, "Tauri 命令 get_local_token 未注册"
+
+
+# ── EZI-0081：付费面只剩云端 token 套餐，本地引擎免费不计次 ─────────────
+
+PLANS = (ROOT / "react-app/src/lib/plans.ts").read_text(encoding="utf-8")
+CHAT = (ROOT / "react-app/src/views/ChatView.tsx").read_text(encoding="utf-8")
+SETTINGS = (ROOT / "react-app/src/views/SettingsView.tsx").read_text(encoding="utf-8")
+
+
+def test_only_cloud_token_plans_are_sold():
+    """商品表只有云端三档：出现 -byok 档位或 tier 分组 = 本地又被卖成会员。"""
+    assert PLANS.count("name: '") == 3, "卡密档位应为 3 张（日/周/月），本地不再售卖"
+    assert "name: 'day-byok'" not in PLANS and "month-byok'" not in PLANS, "plans.ts 不能再有 byok 档位"
+    assert "tier:" not in PLANS, "单线商品不应再有 tier 分组字段"
+
+
+def test_subscription_page_does_not_sell_local_membership():
+    assert "本地版会员" not in SUB, "订阅页不能再出现「本地版会员」售卖区"
+    assert "本地引擎" in SUB, "订阅页应说明本地引擎免费（指向设置）"
+
+
+def test_local_engine_needs_no_login_or_quota():
+    """本地引擎免登录、不计次：登录与试用次数门禁必须只对 cloud 生效。"""
+    assert 'em === "cloud" && !isLoggedIn' in CHAT, "登录门禁必须只对云端引擎生效"
+    assert 'em === "cloud" && !isMember' in CHAT, "免费次数门禁必须只对云端引擎生效"
+    assert "engineLocked" not in SETTINGS, "引擎选择不能再按会员身份锁定"
+
+
+def test_builtin_template_pipeline_is_gone():
+    """EZI-0082：内置模板包下发管道已拆——服务端同步、Rust 缓存、引擎 env 三处都不得复活。
+
+    用户模板（packs_user / listTemplates）不受影响：这里钉的是「下发机制」。
+    """
+    api = (ROOT / "react-app/src/lib/api.ts").read_text(encoding="utf-8")
+    shell = (ROOT / "earlyz-app/src-tauri/src/lib.rs").read_text(encoding="utf-8")
+    assert "syncTemplates" not in api, "前端不能再调内置模板同步"
+    assert "sync_templates" not in shell, "壳不能再注册 sync_templates 命令"
+    assert "EARLYZ_TEMPLATES_DIR" not in shell, "壳不能再给引擎注入内置模板目录"
+    assert "templates_cache_dir" not in shell, "内置模板缓存目录机制应已移除"

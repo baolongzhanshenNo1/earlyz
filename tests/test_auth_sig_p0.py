@@ -5,6 +5,7 @@
 - auth_sig 验签原语：roundtrip / 篡改 / 未知 kid / 缺签名 / 规范 JSON 与键序无关 / strip
 - _verify_token：无签名响应被拒（fail-closed）且上报遥测；有签名放行
 - _consume_free_usage：无签名响应 → (False, 授权校验失败)
+- _check_access：本地端点只验登录、不消耗免费次数（EZI-0079）
 - secure_http：official_host 识别 + 官方域名 http 降级被拒
 - auth_telemetry：网络全失败不抛错，且 AUTH_BASE 被改时向官方域名补发
 """
@@ -162,29 +163,23 @@ def test_check_access_denied_on_unsigned(monkeypatch, test_keys, telemetry_recor
     assert allowed is False and reason == "请先登录"
 
 
-# ── _consume_free_usage ──────────────────────────────────────
+# ── 本地闸门（2026-12-05 付费面收敛 EZI-0079）──────────────
 
+def test_check_access_never_consumes_free_usage(monkeypatch):
+    """非会员访问本地端点也要放行，且不得向 auth 发起免费次数消耗。
 
-def test_consume_free_usage_requires_signature(monkeypatch, test_keys, telemetry_recorder):
-    seed, pub, kid = test_keys
-    h = _handler({"X-Device-FP": "fp123"})
-    user = {"id": 7}
+    免费次数自 EZI-0079 起只属于云端任务账本（plan=free）；本地确定性排版
+    与本地引擎不计次。旧实现会打 /api/free-usage/consume，非会员第 4 次被 403。
+    """
+    h = _handler({"Authorization": "Bearer x.y.z", "X-Device-FP": "fp123"})
+    h._verify_token = lambda: {"id": 7, "membership_expires_at": None}
 
-    monkeypatch.setattr(
-        server, "_urlopen_verified",
-        lambda req, timeout: _Resp(json.dumps({"used_count": 1, "quota": 3, "remaining": 2}).encode()),
-    )
-    ok, reason = h._consume_free_usage(user)
-    assert ok is False and reason == "授权校验失败，请重试"
-    assert telemetry_recorder and telemetry_recorder[0][0] == "free_consume_sig_fail"
+    def _boom(_req, timeout=None):  # noqa: ANN001
+        raise AssertionError("本地端点不得再打 auth 免费额度接口")
 
-    signed = _signed({"used_count": 2, "quota": 3, "remaining": 1}, seed, pub, kid)
-    monkeypatch.setattr(
-        server, "_urlopen_verified",
-        lambda req, timeout: _Resp(json.dumps(signed).encode()),
-    )
-    ok2, reason2 = h._consume_free_usage(user)
-    assert ok2 is True and reason2 == ""
+    monkeypatch.setattr(server, "_urlopen_verified", _boom)
+    allowed, reason = h._check_access()
+    assert (allowed, reason) == (True, "")
 
 
 # ── secure_http（P3）─────────────────────────────────────────
@@ -226,29 +221,6 @@ def test_telemetry_never_raises_and_falls_back_to_official(monkeypatch):
 
 
 # ── 2026-10-12：免费额度调用必须转发 Bearer（服务端 A1/#14 配套）────────────
+# 2026-12-05 EZI-0079：本地端点不再消耗免费次数（_consume_free_usage 已删除），
+# 该断言随被测函数一并移除；云端免费额度由 auth 账本在 llm_tasks.start 判定。
 
-
-def test_consume_free_usage_forwards_bearer(monkeypatch, test_keys, telemetry_recorder):
-    """引擎调用 Auth 的 consume 时必须透传调用方 Authorization。
-
-    服务端自 2026-09-26 起以账号为权威计数：带 JWT 走「账号」路径，
-    不带 JWT 只能回落到「请求体自报 user_id」——后者任何人填别人的 id 就能
-    消耗对方的免费次数。引擎本来就持有 JWT，必须转发。
-    """
-    seed, pub, kid = test_keys
-    h = _handler({"X-Device-FP": "fp123", "Authorization": "Bearer header.payload.sig"})
-    seen = {}
-    signed = _signed({"used_count": 1, "quota": 3, "remaining": 2}, seed, pub, kid)
-
-    def _resp(req, timeout):
-        seen["headers"] = dict(req.headers)
-        seen["url"] = req.full_url
-        return _Resp(json.dumps(signed).encode())
-
-    monkeypatch.setattr(server, "_urlopen_verified", _resp)
-    ok, reason = h._consume_free_usage({"id": 7})
-
-    assert ok is True and reason == ""
-    assert seen["url"].endswith("/api/free-usage/consume")
-    # urllib.request.Request 会把 header 名规范成 Authorization
-    assert seen["headers"].get("Authorization") == "Bearer header.payload.sig"

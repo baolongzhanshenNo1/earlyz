@@ -207,7 +207,7 @@ export default function HelpSupportModal({
                         <path d="M12 3l7 3v6c0 4.4-3 8.4-7 9-4-.6-7-4.6-7-9V6l7-3z" />
                         <path d="M9 12l2 2 4-4" />
                       </svg>
-                      使用本地版会员时，引擎自动锁定为「本地引擎」，数据不离开你的电脑。
+                      本地引擎使用你自己的 API Key，数据不离开你的电脑；不收会员费、不计次，也不需要卡密。
                     </p>
                     <div className="links">
                       <span className="links-label">没有 API Key？前往官网注册：</span>
@@ -275,7 +275,7 @@ export default function HelpSupportModal({
                         <path d="M12 3 2.5 20h19L12 3z" />
                         <path d="M12 10v4M12 17.5v.01" />
                       </svg>
-                      云端会员与本地版会员不可叠加，请按需选择对应卡种。
+                      激活码只用于云端套餐（按 token 额度计费）；本地引擎免费，直接去「设置 → 模型设置」填 Key 即可。
                     </p>
                   </section>
 

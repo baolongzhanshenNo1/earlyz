@@ -32,7 +32,7 @@ import { useT } from "@/lib/i18n";
 import { useThemeStore } from "@/lib/theme";
 import { useEnvStore, probeComponents, type EnvState } from "@/stores/env";
 import { notify } from "@/lib/notify";
-import { useIsMember, useIsByok } from "@/stores/auth";
+import { useIsMember } from "@/stores/auth";
 import {
   TERMS_URL,
   PRIVACY_URL,
@@ -260,7 +260,6 @@ export default function SettingsView() {
   const theme = useThemeStore((s) => s.theme);
   const setTheme = useThemeStore((s) => s.setTheme);
   const isMember = useIsMember();
-  const isByok = useIsByok();
 
   // ── 环境健康（env store 全局投影：服务状态 tab 红点数据源） ──
   // 与 Sidebar 齿轮红点同源；服务不可达（failed）时 tab 亦标红
@@ -728,25 +727,17 @@ export default function SettingsView() {
   const [engineMode, setEngineMode] = useState<EngineMode>("local");
   const [engineMsg, setEngineMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  const engineLocked = isMember;
-  // 云端引擎（免费试用选云端 / 云端会员锁定态）：模型由云端固定 → 模型配置区不可编辑、无需 Key
+  // 2026-12-05 付费面收敛：引擎选择不再跟会员绑定——本地引擎免费、不计次、人人可用；
+  // 云端引擎按 token 额度计费（无会员时只有云端试用次数），需要登录。
+  // 云端引擎：模型由云端固定 → 模型配置区不可编辑、无需 Key
   const modelLocked = engineMode === "cloud";
-  const engineLockReason = (() => {
-    if (isMember && !isByok) return "云端会员使用云端引擎";
-    if (isByok) return "本地版会员使用本地引擎";
-    return "免费试用期（3 次排版）可在云端与本地引擎之间自由选择";
-  })();
+  const engineHint = isMember
+    ? "云端会员按 token 额度计费；本地引擎用自己的 Key，免费、不计次"
+    : "本地引擎用自己的 Key，免费、不计次；云端引擎需要登录并有试用次数";
 
   function loadEngineSettings() {
-    let mode: EngineMode;
-    if (isMember && !isByok) {
-      mode = "cloud"; // 云端 LLM → 云端
-    } else if (isByok) {
-      mode = "local"; // BYOK → 本地
-    } else {
-      // 免费试用：保留用户已选引擎（默认本地），可自由切换
-      mode = localStorage.getItem("engine_mode") === "cloud" ? "cloud" : "local";
-    }
+    // 引擎选择纯由用户决定（默认本地）：会员身份只影响云端额度，不再锁定引擎。
+    const mode: EngineMode = localStorage.getItem("engine_mode") === "cloud" ? "cloud" : "local";
     setEngineMode(mode);
     // 同步写 localStorage：authHeaders 读它传 X-Engine-Mode，
     // 必须与 UI 锁定一致，否则后端按残留旧值选引擎。
@@ -755,7 +746,6 @@ export default function SettingsView() {
 
   /** 免费试用引擎切换（云端/本地自由选择，立即生效） */
   async function pickEngine(mode: EngineMode) {
-    if (engineLocked) return;
     setEngineMode(mode);
     try {
       localStorage.setItem("engine_mode", mode);
@@ -788,11 +778,11 @@ export default function SettingsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 会员身份异步加载完成后重新推导引擎模式（Vue 仅 onMounted 一次，此处补齐竞态）
+  // 启动后再读一次引擎模式（会员身份异步加载不影响选择，但保留挂载后的一次校正）
   useEffect(() => {
     loadEngineSettings();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMember, isByok]);
+  }, []);
 
   // （「填写 Key 自动拉模型」的旧交互已随表单重构移除：供应商表单内手动「获取模型」）
 
@@ -1145,13 +1135,11 @@ export default function SettingsView() {
                   <div className="card-head">
                     <h3>引擎模式</h3>
                   </div>
-                  <p className="card-sub">{engineLockReason}</p>
+                  <p className="card-sub">{engineHint}</p>
                   <div className="engine-tiles">
                     <button
-                      className={"engine-tile" + (engineMode === "local" ? " active" : "") + (engineLocked ? " locked" : "")}
-                      onClick={() => {
-                        if (!engineLocked) void pickEngine("local");
-                      }}
+                      className={"engine-tile" + (engineMode === "local" ? " active" : "")}
+                      onClick={() => void pickEngine("local")}
                     >
                       <span className="et-ico">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -1164,10 +1152,8 @@ export default function SettingsView() {
                       <span className="et-desc">数据不出电脑，使用自己的 API Key</span>
                     </button>
                     <button
-                      className={"engine-tile" + (engineMode === "cloud" ? " active" : "") + (engineLocked ? " locked" : "")}
-                      onClick={() => {
-                        if (!engineLocked) void pickEngine("cloud");
-                      }}
+                      className={"engine-tile" + (engineMode === "cloud" ? " active" : "")}
+                      onClick={() => void pickEngine("cloud")}
                     >
                       <span className="et-ico">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -1178,25 +1164,15 @@ export default function SettingsView() {
                       <span className="et-desc">通过 早睡 云端服务处理，无需配置 Key</span>
                     </button>
                   </div>
-                  {engineLocked ? (
-                    <p className="lock-note">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                        <rect x="3" y="11" width="18" height="11" rx="2" />
-                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                      </svg>
-                      已锁定，根据账号类型自动匹配
-                    </p>
-                  ) : (
-                    <p className="lock-note">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                        <circle cx="12" cy="12" r="10" />
-                        <path d="M12 16v-4" />
-                        <path d="M12 8h.01" />
-                      </svg>
-                      云端与本地引擎都会消耗免费排版次数（3 次）；本地引擎需在下方配置 API Key
-                      {engineMsg?.text ? " · " + engineMsg.text : ""}
-                    </p>
-                  )}
+                  <p className="lock-note">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M12 16v-4" />
+                      <path d="M12 8h.01" />
+                    </svg>
+                    {engineHint}
+                    {engineMsg?.text ? " · " + engineMsg.text : ""}
+                  </p>
                 </section>
 
                 {/* 模型配置：供应商管理（模型配置重构 M3，2026-10-11） */}

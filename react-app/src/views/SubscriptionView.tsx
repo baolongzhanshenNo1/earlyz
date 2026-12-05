@@ -1,5 +1,5 @@
 // SubscriptionView（React 版）：1:1 平移 earlyz-app/src/views/SubscriptionView.vue（606 行）
-// 会员订阅页：双线定价卡（早睡 (EarlyZ) LLM / 本地LLM）、发牌动画、3D tilt + sheen 扫光 + holo 全息层、
+// 会员订阅页：云端 token 三档定价卡（2026-12-05 付费面收敛：只卖云端，本地引擎免费不计次）、发牌动画、
 // 确认购买弹框、激活码弹框、激活成功反馈、全部购买渠道抽屉。
 // 平移差异：
 //  - Vue Transition/transition 类 → motion/react AnimatePresence（时长取源 CSS 值，全 linear）
@@ -22,7 +22,6 @@ import { activateCard, PRIVACY_URL, TERMS_URL } from "@/lib/api";
 import {
   useAuthStore,
   useDaysRemaining,
-  useIsByok,
   useIsLoggedIn,
   useIsMember,
 } from "@/stores/auth";
@@ -342,11 +341,9 @@ export default function SubscriptionView() {
   const isLoggedIn = useIsLoggedIn()
   const memberActive = useIsMember()
   const daysLeft = useDaysRemaining()
-  const isByok = useIsByok()
 
-  const earlyzPlans = PLAN_DEFS.filter(p => p.tier === 'earlyz')
-  const byokPlans = PLAN_DEFS.filter(p => p.tier === 'byok')
-  const primaryPayUrl = earlyzPlans.find(p => p.hero)?.payUrl || ''
+  const plans = PLAN_DEFS
+  const primaryPayUrl = plans.find(p => p.hero)?.payUrl || ''
 
   const [showChannels, setShowChannels] = useState(false)
   const [purchaseNotice, setPurchaseNotice] = useState('')
@@ -668,7 +665,7 @@ export default function SubscriptionView() {
         <div>
           <div className="eyebrow">会员订阅</div>
           <h1>选择适合你的使用周期</h1>
-          <p>激活后即可使用早睡提供的在线排版服务；已有 API Key 的话，也可以选本地版，只付工具费。</p>
+          <p>云端套餐按 token 额度计费，激活即用、不需要自己的 Key；如果你用自己的 API Key，本地引擎完全免费，也不用买卡。</p>
         </div>
         <div className="head-actions">
           <button className="btn ghost" onClick={openActivate} data-guide="s-activate">我有激活码</button>
@@ -676,7 +673,7 @@ export default function SubscriptionView() {
           <button className="status-chip" onClick={() => navigate('/account')}>
             {memberActive ? (
               <>
-                <span>当前</span><b className="accent">{isByok ? '本地版会员' : '云端会员'}</b><i>·</i><span>剩</span><b>{daysLeft} 天</b>
+                <span>当前</span><b className="accent">云端会员</b><i>·</i><span>剩</span><b>{daysLeft} 天</b>
               </>
             ) : (
               <><span>当前</span><b>免费用户</b></>
@@ -687,32 +684,28 @@ export default function SubscriptionView() {
 
       <section className="trust-strip" aria-label="会员权益摘要">
         <div><span className="check">✓</span>云端版无需申请 Key，激活即用</div>
-        <div><span className="check">✓</span>本地版用自己的 Key，费用更低</div>
+        <div><span className="check">✓</span>本地引擎用自己的 Key，免费不计次</div>
         <div><span className="check">✓</span>在线付款后激活码即时到账</div>
         <div><span className="check">✓</span>文档仅用于排版分析，不留存原文</div>
       </section>
 
-      {/* ═══ 早睡 (EarlyZ) LLM 会员 ═══ */}
+      {/* ═══ 云端 token 套餐（唯一付费面） ═══ */}
       <section className="plan-group">
         <h2 className="group-title">早睡云端会员</h2>
-        <p className="group-desc">激活后即可使用早睡提供的在线排版服务，无需申请 Key</p>
+        <p className="group-desc">按 token 额度计费，激活即用，不需要自己的 API Key</p>
         <div className="plans">
-          {earlyzPlans.map(plan => (
+          {plans.map(plan => (
             <PlanCard key={plan.name} plan={plan} onConfirm={openConfirm} />
           ))}
         </div>
         <p className="plan-note">篇数按每篇 60 页估算。文档篇幅和排版要求不同，实际可排篇数会有差异。</p>
       </section>
 
-      {/* ═══ 本地LLM会员 ═══ */}
-      <section className="plan-group">
-        <h2 className="group-title">本地版会员</h2>
-        <p className="group-desc">使用自己的 Key，模型费用由服务商收取，不扣云端额度</p>
-        <div className="plans">
-          {byokPlans.map(plan => (
-            <PlanCard key={plan.name} plan={plan} onConfirm={openConfirm} />
-          ))}
-        </div>
+      {/* ═══ 本地引擎（不售卖） ═══ */}
+      <section className="plan-group local-free" data-guide="s-local-free">
+        <h2 className="group-title">本地引擎 · 免费</h2>
+        <p className="group-desc">使用你自己的 API Key，本地完成排版：不计次、不需要会员、数据不离开你的电脑。</p>
+        <button className="btn ghost" onClick={() => navigate('/settings')}>去设置里填写 Key</button>
       </section>
 
       <section className="activation-path">
@@ -727,7 +720,7 @@ export default function SubscriptionView() {
       </section>
 
       <section className="disclosures">
-        <article><h2>会员说明</h2><p>云端版激活后即可使用早睡提供的排版服务。卡片上的篇数按每篇 60 页论文估算，实际可排篇数会随文档长度和排版要求变化。<strong>日卡、周卡单篇最多 180 页，月卡单篇最多 300 页。</strong>会员有效期内续卡，新卡天数和额度会加到当前会员里。本地版使用自己的模型服务，相关费用由模型服务商收取，不扣云端会员额度。</p></article>
+        <article><h2>会员说明</h2><p>云端版激活后即可使用早睡提供的排版服务。卡片上的篇数按每篇 60 页论文估算，实际可排篇数会随文档长度和排版要求变化。<strong>日卡、周卡单篇最多 180 页，月卡单篇最多 300 页。</strong>会员有效期内续卡，新卡天数和额度会加到当前会员里。本地引擎使用你自己的模型服务，模型费用由服务商直接收取，不扣云端额度、也不收会员费。</p></article>
         <article><h2>跨平台付款说明</h2><p>链动小铺为推荐购买渠道，点击直达真实商品付款页；淘宝官方店铺已上线，可在会员页扫码直达；闲鱼将在上架后展示官方店铺入口。</p></article>
       </section>
 

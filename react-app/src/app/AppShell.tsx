@@ -72,16 +72,17 @@ export default function AppShell() {
     guideInit(existing, appVersion || "0.0.0");
   }, [guideInit, appReady, appVersion]);
 
-  // ② 卡型分叉：plan 以 -byok 结尾 = 本地卡（工作台组前置「先填 Key」步、设置组换模型步文案）
+  // ② 引导分叉：按引擎模式决定讲法（本地 = 先填自己的 Key；云端 = 激活即用）。
+  //    2026-12-05 付费面收敛后不再看卡型——本地引擎免费、人人可用，与买没买卡无关。
   const guideSetCardType = useGuideStore((s) => s.setCardType);
-  const plan = useAuthStore((s) => s.membership?.plan ?? "");
-  useEffect(() => {
-    guideSetCardType(plan.endsWith("-byok") ? "byok" : "cloud");
-  }, [plan, guideSetCardType]);
 
   // ③ 路由触发：登录后进入某页 → 该组首访自动播一次（离开当前组所在路由自动关闭）
   const location = useLocation();
   const guideOnRoute = useGuideStore((s) => s.onRoute);
+  // 引擎模式存在 localStorage（设置页写入）：路由切换时重新取一次，切完引擎回来看引导即最新
+  useEffect(() => {
+    guideSetCardType(localStorage.getItem("engine_mode") === "cloud" ? "cloud" : "byok");
+  }, [location.pathname, guideSetCardType]);
   useEffect(() => {
     if (!appReady || !isLoggedIn) return;
     guideOnRoute(location.pathname);
