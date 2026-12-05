@@ -13,7 +13,6 @@ import {
   setRefreshToken,
   refreshToken as apiRefresh,
   clearAuthToken,
-  syncTemplates,
   type AuthUser,
   type MembershipInfo,
   type TokenResponse,
@@ -67,9 +66,6 @@ export const useAuthStore = create<AuthState>()((set, get) => {
     } catch {
       /* 保留 res.user */
     }
-    // 内置模板包（2026-09-26）：登录态变化即重新同步——模板资产在服务端，
-    // 拉不到就没有内置模板（用户自己上传的模板不受影响）。不阻塞登录流程。
-    syncTemplates(true).catch(() => {});
   }
 
   return {
@@ -86,8 +82,6 @@ export const useAuthStore = create<AuthState>()((set, get) => {
         const existing = await getAuthToken();
         if (!existing) return;
         set({ token: existing });
-        // 有登录态 → 启动即同步内置模板包（无离线宽限：失败则本次会话没有内置模板）
-        syncTemplates(true).catch(() => {});
         try {
           const u = await getMe();
           set({ user: u });

@@ -72,16 +72,36 @@ function sanitizeHeaderValue(v: string): string {
   return v.replace(/[^\x20-\x7E\xA0-\xFF]/g, '').replace(/[\r\n]+/g, ' ').trim()
 }
 
-/** 为受保护端点构建 auth 请求头：Authorization (Bearer token) + X-Device-FP + X-Engine-Mode */
+/** 为受保护端点构建 auth 请求头：Authorization (Bearer token) + X-Device-FP + X-Engine-Mode
+ *  + X-Local-Token（EZI-0080：本地能力免登录的凭据；Tauri 壳每会话注入）。 */
 async function authHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
   const headers: Record<string, string> = {}
   for (const [k, v] of Object.entries(extra ?? {})) headers[k] = sanitizeHeaderValue(v)
   const token = await getAuthToken()
   if (token) headers['Authorization'] = `Bearer ${token}`
+  const localToken = await getLocalToken()
+  if (localToken) headers['X-Local-Token'] = localToken
   headers['X-Device-FP'] = await getDeviceFp()
   const mode = getEngineMode()
   headers['X-Engine-Mode'] = mode
   return headers
+}
+
+let _localTokenCache = ''
+
+/** 本机 API token（EZI-0080）：Tauri 主进程每会话生成，经 IPC 交给 webview。
+ *
+ * 只解锁本地端点（排版/模型配置/模板管理）；云端仍走登录态。
+ * 浏览器 dev / 旧壳取不到 → 空串，退回登录闸门（行为不变）。 */
+export async function getLocalToken(): Promise<string> {
+  if (_localTokenCache) return _localTokenCache
+  if (!isTauri) return ''
+  try {
+    _localTokenCache = (await tauriCommand<string>('get_local_token')) || ''
+  } catch {
+    _localTokenCache = ''
+  }
+  return _localTokenCache
 }
 
 /** 当前引擎模式（`engine_mode`）：云端引擎用早睡提供的云端模型，本地引擎用自己配的供应商 */
@@ -142,44 +162,7 @@ export interface PackInfo {
   broken?: string
 }
 
-/** 内置模板包同步（0.1.75+）：模板资产在服务端，登录态拉取到本地缓存目录，引擎从那儿读。
- *
- *  无离线宽限——拉不到就没有内置模板（自己上传的模板不受影响，引擎读本地目录）。
- *  会话内 10 分钟节流；失败返回 null（不抛），调用方按"没有内置模板"处理。 */
-let _tplSyncAt = 0
-let _tplSyncVersion = ''
-export async function syncTemplates(
-  force = false,
-): Promise<{ version: string; changed: boolean; files: string[] } | null> {
-  if (!force && _tplSyncVersion && Date.now() - _tplSyncAt < 10 * 60 * 1000) {
-    return { version: _tplSyncVersion, changed: false, files: [] }
-  }
-  try {
-    const { invoke } = await import('@tauri-apps/api/core')
-    const token = await getAuthToken()
-    const res = await invoke<{ version: string; changed: boolean; files: string[] }>(
-      'sync_templates',
-      { token },
-    )
-    _tplSyncAt = Date.now()
-    _tplSyncVersion = res?.version || ''
-    if (res?.changed) console.info('[templates] 内置模板包已同步', res.version, res.files)
-    return res
-  } catch (e) {
-    // 无离线宽限：失败即视为没有内置模板（Rust 侧已清缓存目录）
-    _tplSyncVersion = ''
-    console.warn('[templates] 内置模板同步失败：', e)
-    return null
-  }
-}
-
-/** 内置模板同步是否可用（UI 提示用）：失败过一次且未成功过 → 提示需联网获取 */
-export function templatesSyncFailed(): boolean {
-  return !_tplSyncVersion
-}
-
 export async function listTemplates(): Promise<TemplateInfo[]> {
-  await syncTemplates()   // 内置模板来自服务端：先对齐版本再列清单
   const res = await fetch(`${PYTHON_BASE}/api/templates`)
   const data = await res.json()
   return data.templates || []
@@ -187,7 +170,6 @@ export async function listTemplates(): Promise<TemplateInfo[]> {
 
 /** 模板清单（内置 system + 用户 user，C3）：/api/templates 的 packs + user_packs 段 */
 export async function listPacks(): Promise<PackInfo[]> {
-  await syncTemplates()   // 同上：内置包需先同步（用户包不受影响）
   const res = await fetch(`${PYTHON_BASE}/api/templates`)
   const data = await res.json()
   return [...(data.packs || []), ...(data.user_packs || [])]
@@ -1309,8 +1291,6 @@ export async function clearAuthToken(): Promise<void> {
       await tauriCommand('set_local_setting', { key: REFRESH_KEY, value: '' })
     } catch { /* 安全存储清空失败不阻塞登出 */ }
   }
-  // 登出即视为没有内置模板：触发一次同步（必然失败）→ Rust 侧清空模板缓存
-  syncTemplates(true).catch(() => {})
 }
 
 async function authFetch(path: string, options: RequestInit = {}): Promise<Response> {

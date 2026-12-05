@@ -120,6 +120,8 @@ export default function ChatView() {
   const isMember = useIsMember();
   const isLoggedIn = useIsLoggedIn();
   const isByok = useIsByok();
+  // 本地引擎免费不计次：顶栏不再显示云端「免费额度 / 开通会员」胶囊（EZI-0081）
+  const engineModeUi = localStorage.getItem("engine_mode") || "local";
   const daysRemaining = useDaysRemaining();
   const st = useSessionStore(
     useShallow((s) => ({
@@ -499,7 +501,9 @@ export default function ChatView() {
         finishCurrentTask();
         return;
       }
-      if (!isLoggedIn) {
+      // 引擎模式先定：本地引擎免登录、不计次；云端引擎才看登录与试用次数（EZI-0081）
+      const em = localStorage.getItem("engine_mode") || "local";
+      if (em === "cloud" && !isLoggedIn) {
         // 2026-10-09 用户报「明明登录着却提示请先登录」：应用重载/刚启动的瞬间，
         // 令牌已落盘但用户信息未就绪（init 在途）→ 误判未登录（12:36 真机）。
         // 有已存令牌时先尝试恢复一次登录态，仍失败才提示登录。
@@ -509,17 +513,17 @@ export default function ChatView() {
         }
         const a = useAuthStore.getState();
         if (!a.token || !a.user) {
-          appendAgentMessage("请先登录后再使用排版功能。点击左侧「账户」进入登录页面，新用户注册即送 3 次免费排版。");
+          appendAgentMessage("云端引擎需要先登录早睡账号。\n\n本地引擎用自己的 API Key，不需要登录也不计次——可在「设置 → 模型设置」切到本地引擎。\n\n新账号注册即送 3 次云端排版试用。");
           finishCurrentTask();
           return;
         }
       }
-      if (!isMember && !latexRound) {
+      if (em === "cloud" && !isMember && !latexRound) {
         try {
           const fu = await getFreeUsage();
           if (!isCurrentTask()) return;
           if (fu.remaining <= 0) {
-            appendAgentMessage("免费排版次数（3 次）已用完。请前往「会员订阅」页面输入激活码，解锁无限次排版。");
+            appendAgentMessage("云端排版试用次数（3 次）已用完。\n\n可前往「会员订阅」购买云端套餐；或改用本地引擎（用自己的 API Key，免费、不计次）。");
             finishCurrentTask();
             return;
           }
@@ -527,7 +531,6 @@ export default function ChatView() {
           console.warn("免费额度检查失败，放行:", e);
         }
       }
-      const em = localStorage.getItem("engine_mode") || "local";
       const needsLocalLlm = !latexRound && (isByok || (!isMember && em !== "cloud"));
       if (needsLocalLlm) {
         try {
@@ -738,7 +741,7 @@ export default function ChatView() {
               // 额度类错误：直说原因 + 给去处（原样加「处理请求时出错」前缀反而像未知故障）
               const errorText = (msg: string) =>
                 /免费次数|免费额度|次数已用完|额度不足|额度已用完/.test(msg)
-                  ? `${msg}\n\n前往左侧「会员订阅」页面输入激活码，即可解锁无限次使用。`
+                  ? `${msg}\n\n前往左侧「会员订阅」购买云端套餐可继续云端排版；或改用本地引擎（用自己的 API Key，免费、不计次）。`
                   : t("chat.error", { msg });
               if (res.success === false && !res.reply && liveError) {
                 deliverTaskMessage(ownerConvId, {
@@ -1577,7 +1580,12 @@ export default function ChatView() {
           </button>
           </div>
           <div className="flex items-center gap-2">
-            {isMember ? (
+            {engineModeUi === "local" ? (
+              <div className="status-pill flex items-center gap-1.5 rounded-full bg-[var(--surface-hover)] px-3 py-1 text-[11.5px] text-[var(--text)]">
+                <span className="text-muted-foreground">本地引擎</span>
+                <b className="text-[var(--brand-accent)]">免费 · 不计次</b>
+              </div>
+            ) : isMember ? (
               <div className="status-pill flex items-center gap-1.5 rounded-full bg-[var(--primary-container)] px-3 py-1 text-[11.5px] text-[var(--on-primary-container)]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--success)]"></span>
                 <b>会员</b>

@@ -1,17 +1,18 @@
 import type { Locale } from './i18n'
 
 // ══════════════════════════════════════════════════════════
-// 卡密档位定义 —— 双线 6 卡（早睡 (EarlyZ) LLM / BYOK 各三档）
+// 卡密档位定义 —— 单线 3 卡（只有云端 token 套餐）
+//
+// 2026-12-05 用户拍板：付费面收敛为「只有一个云端 token 套餐」。
+// 本地引擎 / BYOK（自带 Key）免费、不计次、不需要会员，所以这里不再有本地档位；
+// 历史 -byok 卡只作为存量会员在账户页显示，不在本表。
 // ══════════════════════════════════════════════════════════
 
 export interface PlanInfo {
-  name: string        // day | week | month | day-byok | week-byok | month-byok
-  tier: 'earlyz' | 'byok'
+  name: string        // day | week | month
   days: number        // 1 | 7 | 30
   label: string
   labelEn: string
-  tierLabel: string   // "早睡 (EarlyZ) LLM" | "自带 Key"
-  tierLabelEn: string  // "早睡 (EarlyZ) LLM" | "Bring Your Own Key"
   price: string
   priceEn: string
   perday: string
@@ -22,7 +23,7 @@ export interface PlanInfo {
   /** 原价（划线价）；配合 discount 显示 */
   origPrice?: string
   payUrl: string
-  tokenQuota: number  // BYOK 为 0（不消耗我们的额度）
+  tokenQuota: number
   features: string[]
   featuresEn: string[]
   color: string
@@ -33,16 +34,11 @@ const LIANDONG_SHOP = 'https://pay.ldxp.cn/shop/MEQFAD9E'
 const LIANDONG_DAY      = LIANDONG_SHOP  // TODO: 替换为独立商品链接
 const LIANDONG_WEEK     = LIANDONG_SHOP
 const LIANDONG_MONTH    = LIANDONG_SHOP
-const LIANDONG_DAY_BYOK  = LIANDONG_SHOP
-const LIANDONG_WEEK_BYOK = LIANDONG_SHOP
-const LIANDONG_MONTH_BYOK= LIANDONG_SHOP
 
 export const PLAN_DEFS: PlanInfo[] = [
-  // ═══ 早睡 (EarlyZ) LLM ═══
   {
-    name: 'day', tier: 'earlyz', days: 1,
+    name: 'day', days: 1,
     label: '日卡', labelEn: 'Day Pass',
-    tierLabel: '早睡 (EarlyZ) LLM', tierLabelEn: '早睡 (EarlyZ) LLM',
     price: '¥3.9 / 天', priceEn: '$0.5 / day',
     perday: '¥3.9 / 天',
     discount: '限时7折', origPrice: '6',
@@ -53,9 +49,8 @@ export const PLAN_DEFS: PlanInfo[] = [
     color: '#638cff',
   },
   {
-    name: 'week', tier: 'earlyz', days: 7,
+    name: 'week', days: 7,
     label: '周卡', labelEn: 'Week Pass',
-    tierLabel: '早睡 (EarlyZ) LLM', tierLabelEn: '早睡 (EarlyZ) LLM',
     price: '¥12.9 / 周', priceEn: '$1.8 / week',
     perday: '¥1.8 / 天',
     discount: '限时7折', origPrice: '18',
@@ -65,9 +60,8 @@ export const PLAN_DEFS: PlanInfo[] = [
     color: '#9c6ade',
   },
   {
-    name: 'month', tier: 'earlyz', days: 30,
+    name: 'month', days: 30,
     label: '月卡', labelEn: 'Month Pass',
-    tierLabel: '早睡 (EarlyZ) LLM', tierLabelEn: '早睡 (EarlyZ) LLM',
     price: '¥39.9 / 月', priceEn: '$5.5 / month',
     perday: '¥1.3 / 天 · 折算最低',
     discount: '限时7折', origPrice: '58',
@@ -78,46 +72,9 @@ export const PLAN_DEFS: PlanInfo[] = [
     featuresEn: ['About 200 thesis layouts', 'Valid for 30 days', 'Up to 300 pages per document', 'Renew early — days and quota stack'],
     color: '#ffb74d',
   },
-  // ═══ BYOK（自带 Key） ═══
-  {
-    name: 'day-byok', tier: 'byok', days: 1,
-    label: '日卡', labelEn: 'Day Pass',
-    tierLabel: '本地LLM', tierLabelEn: 'Local LLM',
-    price: '¥2 / 天', priceEn: '$0.3 / day',
-    perday: '¥2.0 / 天',
-    payUrl: LIANDONG_DAY_BYOK, tokenQuota: 0,
-    features: ['24 小时畅用', '使用自己的 API Key', '不限 tokens 量', '时长可叠加'],
-    featuresEn: ['24-hour access', 'Use your own API Key', 'Unlimited tokens', 'Stackable'],
-    color: '#4db6ac',
-  },
-  {
-    name: 'week-byok', tier: 'byok', days: 7,
-    label: '周卡', labelEn: 'Week Pass',
-    tierLabel: '本地LLM', tierLabelEn: 'Local LLM',
-    price: '¥6 / 周', priceEn: '$1 / week',
-    perday: '¥0.9 / 天',
-    payUrl: LIANDONG_WEEK_BYOK, tokenQuota: 0,
-    features: ['7 天畅用', '使用自己的 API Key', '不限 tokens 量', '时长可叠加'],
-    featuresEn: ['7-day access', 'Use your own API Key', 'Unlimited tokens', 'Stackable'],
-    color: '#26a69a',
-  },
-  {
-    name: 'month-byok', tier: 'byok', days: 30,
-    label: '月卡', labelEn: 'Month Pass',
-    tierLabel: '本地LLM', tierLabelEn: 'Local LLM',
-    price: '¥12 / 月', priceEn: '$1.7 / month',
-    perday: '¥0.4 / 天 · 折算最低',
-    hero: true,
-    badge: '最超值',
-    payUrl: LIANDONG_MONTH_BYOK, tokenQuota: 0,
-    features: ['30 天畅用', '使用自己的 API Key', '不限 tokens 量', '时长可叠加'],
-    featuresEn: ['30-day access', 'Use your own API Key', 'Unlimited tokens', 'Stackable'],
-    color: '#00897b',
-  },
 ]
 
 /** 按当前语言取方案展示字段 */
 export function planLabel(p: PlanInfo, l: Locale): string { return l === 'en' ? p.labelEn : p.label }
 export function planPrice(p: PlanInfo, l: Locale): string { return l === 'en' ? p.priceEn : p.price }
 export function planFeatures(p: PlanInfo, l: Locale): string[] { return l === 'en' ? p.featuresEn : p.features }
-export function planTierLabel(p: PlanInfo, l: Locale): string { return l === 'en' ? p.tierLabelEn : p.tierLabel }

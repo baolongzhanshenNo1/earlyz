@@ -5,7 +5,7 @@
 //   重看走「使用指南」入口）。避免「导航打断 → 回来又弹」的循环打扰。
 // - 老用户（引导系统首次运行时已有历史数据）预标记全部既有组为已看；未来新增组不在预标记
 //   清单内 → 首访照常自动播一次 = 「本版新增自动播」机制。
-// - 卡型分叉：plan 以 -byok 结尾 = 本地卡（工作台组前置「先填 Key」步；设置组模型步换文案）。
+// - 引擎分叉：按 engine_mode（local → byok 讲法，cloud → 云端讲法），2026-12-05 起与卡型无关。
 // - 标记持久化：localStorage（earlyz-guide-seen / earlyz-guide-init）。
 import { create } from "zustand";
 import { GUIDE_GROUPS, groupById, routeGroupId } from "@/lib/guide/groups";

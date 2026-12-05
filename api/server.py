@@ -1,5 +1,5 @@
 """早睡 (EarlyZ) HTTP 服务 — 支持 multipart 文件上传与工具调用。"""
-import json, sys, os, socket, time, subprocess, shutil, uuid, re, threading, logging, base64
+import json, sys, os, socket, time, subprocess, shutil, uuid, re, threading, logging, base64, hmac
 import ssl
 import urllib.error
 import urllib.request
@@ -33,6 +33,12 @@ ensure_dirs()
 AUTH_BASE = os.environ.get("EARLYZ_AUTH_BASE", "https://baolongzhanshen.cn").rstrip("/")  # earlyz.cn 未迁移禁指向(2026-08-29)
 AUTH_TIMEOUT = float(os.environ.get("EARLYZ_AUTH_TIMEOUT", "10"))
 LIFECYCLE_CHALLENGES = LifecycleChallengeStore()
+
+# 2026-12-05 EZI-0080：本机 API token（Tauri 壳每会话随机生成、经 env 注入）。
+# 本地排版/模型配置/模板管理不再依赖官方账号；token 只证明「请求来自本机官方进程树」，
+# 不授予任何云端能力。空值 = 未启用（旧壳 / 浏览器 dev / CLI 直跑），退回只认登录。
+LOCAL_API_TOKEN = os.environ.get("EARLYZ_LOCAL_TOKEN", "").strip()
+
 
 
 def _membership_is_active(expires_at: str | None) -> bool:
@@ -305,75 +311,48 @@ class Handler(BaseHTTPRequestHandler):
             pass
         return user
 
-    def _check_access(self) -> tuple:
-        """返回 (allowed: bool, reason: str)。reason 为空表示允许。
+    def _local_token_ok(self) -> bool:
+        """本机 token 校验：证明请求来自本机官方进程树（Tauri 壳每会话注入的随机值）。
 
-        同时缓存本次已验证用户，供 Agent 在同一请求内按真实会员态选择 LLM 引擎；
-        不信任前端自行声称的会员状态。
+        常数时间比较；token 不落盘、不进日志、不授予任何云端能力。未配置 → 恒 False。
         """
-        user = self._verify_token()
-        self._access_user = user
-        if not user:
-            return False, "请先登录"
-        # 检查会员状态
-        if _membership_is_active(user.get("membership_expires_at")):
-            return True, ""  # 会员放行
-        # 非会员 → 检查免费额度
-        return self._consume_free_usage(user)
+        if not LOCAL_API_TOKEN:
+            return False
+        got = (self.headers.get("X-Local-Token") or "").strip()
+        return bool(got) and hmac.compare_digest(got, LOCAL_API_TOKEN)
 
-    def _consume_free_usage(self, user: dict) -> tuple:
-        """消耗免费额度。成功返回 (True, "")。"""
-        try:
-            # 从请求头获取 device_fp（前端会传 X-Device-FP）
-            device_fp = self.headers.get("X-Device-FP", "unknown")
-            body = json.dumps({"device_fp": device_fp, "user_id": user["id"]}).encode()
-            # 2026-10-12（配合服务端 A1/#14）：把调用方的 Bearer 转发给 Auth——
-            # 服务端据此走「账号」权威路径，而不是「请求体自报 user_id」的弱路径
-            # （弱路径下任何人都能用别人的 user_id 消耗其免费次数）。
-            fwd = {"Content-Type": "application/json"}
-            auth_header = self.headers.get("Authorization", "")
-            if auth_header:
-                fwd["Authorization"] = auth_header
-            req = urllib.request.Request(
-                f"{AUTH_BASE}/api/free-usage/consume",
-                data=body,
-                headers=fwd,
-            )
-            with _urlopen_verified(req, timeout=AUTH_TIMEOUT) as resp:
-                data = json.loads(resp.read())
-            # P0（2026-10-09）：额度消耗响应必须验签（否则假服务器可伪造"消耗成功"）
-            _sig_ok, _sig_why = _verify_auth_sig(data)
-            if not _sig_ok:
-                logging.warning("free-usage/consume 响应签名校验失败（%s）", _sig_why)
-                _report_auth_event("free_consume_sig_fail", _sig_why)
-                return False, "授权校验失败，请重试"
+    def _check_access(self) -> tuple:
+        """本地端点闸门：本机 token 或登录态任一放行。
+
+        2026-12-05（EZI-0080）：本地排版能力不再依赖官方账号。
+        2026-12-05（EZI-0079）：这里**不消耗免费次数**——免费次数是云端 token 的试用
+        漏斗，由 auth 任务账本在 plan=free 时判定（llm_tasks.start）。
+        token-only 请求的 `_access_user` 为 None，引擎模式解析落到 local
+        （resolve_engine_mode 的 auto→local）。
+        """
+        if self._local_token_ok():
+            self._access_user = None
             return True, ""
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", errors="replace")
-            if e.code == 403 or "免费次数已用完" in detail:
-                return False, "免费次数已用完，请购买激活码"
-            return False, f"额度检查失败: HTTP {e.code}"
-        except Exception as e:
-            return False, f"额度检查失败: {e}"
-
-    def _check_agent_access(self) -> tuple:
-        """Agent 只在此验证登录；完整任务额度由 Auth task ledger 原子处理。"""
         user = self._verify_token()
         self._access_user = user
         if not user:
             return False, "请先登录"
         return True, ""
 
-    def _deny_unless_logged_in(self) -> bool:
-        """R1 闸门（2026-10-13）：本地敏感端点要求登录会话。
+    def _check_agent_access(self) -> tuple:
+        """Agent/扫描闸门：同 _check_access；云端额度与并发由 auth 账本按 plan 判定。"""
+        return self._check_access()
 
-        背景：Windows 回环 TCP 全机可达——同机其他用户/低权进程可直连
-        127.0.0.1:8765。这些端点原先无鉴权（读配置/写模板/聊 LLM/任务事件流/
-        导入导出/provider 改写），构成跨用户攻击面。闸门只验登录
-        （_verify_token，不消耗免费额度）；拒绝时返回与 /api/format 同形的 401。
-        返回 True = 已拒绝（调用方直接 return）。
+    def _deny_unless_authorized(self) -> bool:
+        """本地敏感端点闸门：本机 token 或登录态任一即可。
+
+        背景（2026-10-13）：Windows 回环 TCP 全机可达——同机其他用户/低权进程可直连
+        127.0.0.1:8765，读配置/写模板/聊 LLM/任务事件流会构成跨用户攻击面。
+        2026-12-05 起 Tauri 壳每会话生成随机 token 经 env 注入引擎、经 IPC 交给 webview，
+        前端随请求带 X-Local-Token；没带 token 的调用方仍需登录。
+        拒绝时返回与 /api/format 同形的 401；返回 True = 已拒绝（调用方直接 return）。
         """
-        allowed, reason = self._check_agent_access()
+        allowed, reason = self._check_access()
         if not allowed:
             self._json({"error": reason, "need_login": True}, 401)
             return True
@@ -497,7 +476,7 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/tasks/state":
             # 任务状态回放（2026-11-06 P1）：断线重连后取权威状态与结果指针。
             # 只读，需登录态；task_id 不存在 → state=None（不猜、不编默认值）。
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             from urllib.parse import parse_qs as _pq
             task_id = (_pq(parsed.query).get("task_id") or [""])[0].strip()
@@ -524,7 +503,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ready": models_ready(), "missing": missing_models()})
 
         elif self.path == "/api/llm-config":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # 密文损坏必须返回明确 JSON 错误，不能让请求断连接或回退明文。
             try:
@@ -533,7 +512,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "无法读取模型密钥，已保留原记录。请在设置页重新保存密钥。"}, 500)
 
         elif self.path.startswith("/api/task-events"):
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # ADR-020：任务事件流重放（轨迹 Tab / 统计投影——可重建）
             from urllib.parse import parse_qs, urlparse
@@ -559,7 +538,7 @@ class Handler(BaseHTTPRequestHandler):
                         "follow_cc": follow_state})
 
         elif self.path == "/api/llm-import-scan":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # M5b：本机既有配置导入——只读扫描（候选列表绝不含明文 Key）
             try:
@@ -569,7 +548,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e), "sources": [], "candidates": []}, 500)
 
         elif self.path == "/api/llm-config-export":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # M6：导出「不含 Key」的模型配置（用户自查/备份用；Key 密文不随行）
             try:
@@ -579,7 +558,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e)}, 500)
 
         elif self.path == "/api/llm-models":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # 拉取厂商/中转站的模型列表（OpenAI 兼容 /v1/models；Anthropic 原生无此端点 → 返回提示）
             try:
@@ -697,7 +676,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "请求体过大或长度非法"}, 413)
             return
         if self.path == "/api/llm-models":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # 拉取厂商/中转站的模型列表（前端输入框模型选择 + 设置页共用；POST）
             # 云端引擎（带 Bearer token）→ 转发 auth server /api/llm-models（代理模型列表）
@@ -780,7 +759,7 @@ class Handler(BaseHTTPRequestHandler):
         content_type = self.headers.get("Content-Type", "")
 
         if self.path == "/api/tasks/cancel":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # 用户主动中断（停止按钮 abort SSE）：立即 finish 当前任务——
             # 服务器端锁立即释放，不等 compile 完成后 finally 兜底。
@@ -811,7 +790,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/api/chat":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             body = json.loads(raw.decode("utf-8", errors="replace"))
             messages = body.get("messages", [])
@@ -819,7 +798,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(result)
 
         elif self.path == "/api/templates/save":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             fields = parse_multipart(dict(self.headers), raw)
             data = fields.get("spec")
@@ -871,7 +850,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"success": True, "created": bool(pack.get("created")), "pack": pack})
 
         elif self.path.startswith("/api/templates/delete/"):
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # 删除用户模板（C3；system 模板拒绝删除——ADR-017）。改为 POST：
             # 改状态的操作不走 GET（安全审查 M1，防 <img src> 一类跨站触发）
@@ -950,7 +929,7 @@ class Handler(BaseHTTPRequestHandler):
                         pass
 
         elif self.path == "/api/llm-config":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # 保存配置：v2 动作式（action=upsert/delete/activate 多供应商）/
             # 旧单槽直写（无 action——兼容旧 UI 与聊天页模型切换）
@@ -985,7 +964,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"success": False, "error": str(e)}, 500)
 
         elif self.path == "/api/llm-test":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # 测试连接：draft 直传（旧 UI）或 {profile_id} 引用已存供应商（v2）
             # 跟随 cc-switch（M7）：未保存时用 {follow_slot} 现场解析（同样只在内存里用 Key）
@@ -1006,7 +985,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self._test_llm(body))
 
         elif self.path == "/api/llm-import-apply":
-            if self._deny_unless_logged_in():
+            if self._deny_unless_authorized():
                 return
             # M5b：导入所选候选（Key 落 DPAPI 分槽；单条失败不影响其余）
             try:
@@ -1243,32 +1222,39 @@ class Handler(BaseHTTPRequestHandler):
             fname = str(body.get("file__filename", "scan.png"))
             if not isinstance(data, (bytes, bytearray)) or not data:
                 return {"success": False, "error": "缺少图片文件"}
+            # 引擎模式决定是否进账本：本地 BYOK 用自己的 Key，不烧云端额度（EZI-0079）。
+            engine_mode = self._effective_engine_mode()
+            # 云端能力仍归属账号（EZI-0080）：本机 token 不放行云端。
+            if engine_mode == "cloud" and not getattr(self, "_access_user", None):
+                return {"success": False, "need_login": True,
+                        "error": "云端引擎需要先登录早睡账号；本地引擎不需要登录。"}
             # 任务额度（Auth task ledger 原子处理）。start 响应若在回程丢失，服务器可能已创建
             # active 任务；失败时用同 task_id 尽力 finish，避免永久占住并发槽。
-            try:
-                self._start_llm_task(auth_token, task_id, device_fp)
-            except Exception:
+            if engine_mode == "cloud":
                 try:
-                    self._finish_llm_task(auth_token, task_id, False)
+                    self._start_llm_task(auth_token, task_id, device_fp)
                 except Exception:
-                    pass
-                raise
-            task_started = True
+                    try:
+                        self._finish_llm_task(auth_token, task_id, False)
+                    except Exception:
+                        pass
+                    raise
+                task_started = True
             # 保存图片
             safe_name = re.sub(r"[^\w.\-]", "_", Path(fname).name) or "scan.png"
             img_path = UPLOADS / f"scan_{int(time.time())}_{safe_name}"
             img_path.write_bytes(bytes(data))
             # 引擎模式 → LLM 客户端
-            engine_mode = self._effective_engine_mode()
             client = get_client_for_mode(engine_mode, auth_token,
                                          task_id=task_id, device_fp=device_fp)
             result = run_scan(img_path, client)
-            try:
-                self._finish_llm_task(auth_token, task_id, bool(result.get("success")))
-            except Exception:
-                # 业务结果已确定；_finish_llm_task 已安排同一终态后台补偿，
-                # 账本瞬断不能把成功 OCR 反转为失败，也不能再提交相反终态。
-                pass
+            if task_started:
+                try:
+                    self._finish_llm_task(auth_token, task_id, bool(result.get("success")))
+                except Exception:
+                    # 业务结果已确定；_finish_llm_task 已安排同一终态后台补偿，
+                    # 账本瞬断不能把成功 OCR 反转为失败，也不能再提交相反终态。
+                    pass
             return result
         except Exception as e:
             if task_started:
@@ -2014,19 +2000,31 @@ class Handler(BaseHTTPRequestHandler):
 
             # 会员态由本地服务向 Auth 验证后自动选云端；不能依赖前端手工选引擎。
             engine_mode = self._effective_engine_mode()
+            # 2026-12-05（EZI-0080）：云端能力仍归属账号——本机 token 只解锁本地，
+            # 不许借它烧云端额度；无登录态请求云端 → 明确要求登录，不进账本。
+            if engine_mode == "cloud" and not getattr(self, "_access_user", None):
+                _msg = "云端引擎需要先登录早睡账号；本地引擎不需要登录。"
+                self._sse_send({"type": "error", "message": _msg})
+                self._sse_send({"type": "done", "reply": _msg, "changes": [],
+                                "file_path": file_path, "success": False, "need_login": True})
+                return
             auth_header = self.headers.get("Authorization", "")
             auth_token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
-            try:
-                self._start_llm_task(auth_token, task_id, device_fp)
-            except Exception:
-                # 兜底：start 可能已在服务器注册成功但响应超时/断连 → 尝试 finish 清残留，
-                # 否则任务永远 active 会阻塞该账号后续请求（"已有排版任务正在运行"）
+            # 2026-12-05 付费面收敛（EZI-0079）：账本只给云端任务开单。
+            # 本地引擎/BYOK 用自己的 Key，不烧云端额度，也就不该进 auth 的免费次数与
+            # 并发账本——否则非会员的本地任务会被服务端 plan=free 的每月 3 次拦住。
+            if engine_mode == "cloud":
                 try:
-                    self._finish_llm_task(auth_token, task_id, False)
+                    self._start_llm_task(auth_token, task_id, device_fp)
                 except Exception:
-                    pass
-                raise
-            task_started = True
+                    # 兜底：start 可能已在服务器注册成功但响应超时/断连 → 尝试 finish 清残留，
+                    # 否则任务永远 active 会阻塞该账号后续请求（"已有排版任务正在运行"）
+                    try:
+                        self._finish_llm_task(auth_token, task_id, False)
+                    except Exception:
+                        pass
+                    raise
+                task_started = True
 
             # ── 宿主服务层（P0 分层重构）：SSE 事件循环已抽出（架构文档 §20.6）──
             _expert = bool(config_store.load_raw().get("expert_mode", False))

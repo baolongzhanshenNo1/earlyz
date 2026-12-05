@@ -109,6 +109,7 @@ struct AppState {
     db: Arc<Mutex<rusqlite::Connection>>,
     device_id: String,
     device_secret: String,
+    local_api_token: String,
     project_root: String,
     data_dir: std::path::PathBuf,
     show_console: Mutex<bool>,
@@ -463,176 +464,6 @@ fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path) -> Result<(), Stri
     Ok(())
 }
 
-/// 内置模板包缓存目录（2026-09-26）：模板资产搬服务端后，引擎从这里读模板。
-/// 安装包不再带 `templates/`；`sync_templates` 把服务端下发的包写到这里。
-fn templates_cache_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
-    data_dir.join("earlyz-templates").join("current")
-}
-
-/// 拉取/更新内置模板包（需登录态）。返回 {version, changed, files}。
-///
-/// 无离线宽限：调用方在失败时清空缓存目录 → 内置模板不可见（用户自己上传的模板不受影响）。
-/// 客户端自校验：解压后按服务端 manifest 的 sha256 逐文件校验，不符即整体失败。
-fn fetch_template_pack(
-    dir: &std::path::Path,
-    token: &str,
-) -> Result<serde_json::Value, String> {
-    const AUTH_BASE: &str = "https://baolongzhanshen.cn";
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_secs(3))
-        .timeout_read(std::time::Duration::from_secs(20))
-        .build();
-    let auth = format!("Bearer {}", token);
-
-    let manifest_txt = agent
-        .get(&format!("{}/api/templates/manifest", AUTH_BASE))
-        .set("Authorization", &auth)
-        .call()
-        .map_err(|e| format!("获取模板清单失败：{}", e))?
-        .into_string()
-        .map_err(|e| format!("读取模板清单失败：{}", e))?;
-    let manifest: serde_json::Value =
-        serde_json::from_str(&manifest_txt).map_err(|e| format!("模板清单解析失败：{}", e))?;
-    let version = manifest
-        .get("version")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    if version.is_empty() {
-        return Err("服务端未返回模板版本".to_string());
-    }
-    let want: Vec<(String, u64, String)> = manifest
-        .get("files")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|f| {
-                    Some((
-                        f.get("name")?.as_str()?.to_string(),
-                        f.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
-                        f.get("sha256").and_then(|s| s.as_str()).unwrap_or("").to_string(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    // 版本一致 → 已是最新（刚问过服务端，算同步成功）
-    let stamp = dir.join("manifest.json");
-    if stamp.is_file() {
-        if let Ok(txt) = std::fs::read_to_string(&stamp) {
-            if let Ok(cur) = serde_json::from_str::<serde_json::Value>(&txt) {
-                if cur.get("version").and_then(|v| v.as_str()) == Some(version.as_str()) {
-                    return Ok(serde_json::json!({
-                        "version": version, "changed": false,
-                        "files": want.iter().map(|(n, _, _)| n.clone()).collect::<Vec<_>>(),
-                    }));
-                }
-            }
-        }
-    }
-
-    let mut bytes: Vec<u8> = Vec::new();
-    agent
-        .get(&format!("{}/api/templates/pack?version={}", AUTH_BASE, version))
-        .set("Authorization", &auth)
-        .call()
-        .map_err(|e| format!("下载模板包失败：{}", e))?
-        .into_reader()
-        .take(16 * 1024 * 1024)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("读取模板包失败：{}", e))?;
-
-    std::fs::create_dir_all(dir).map_err(|e| format!("创建模板缓存目录失败：{}", e))?;
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
-        .map_err(|e| format!("模板包解压失败：{}", e))?;
-    let mut written: Vec<String> = Vec::new();
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| format!("模板包条目损坏：{}", e))?;
-        let name = entry.name().to_string();
-        // 白名单 + 防路径穿越：只接受平面文件名
-        let ok_name = (name.ends_with(".yaml") || name.ends_with(".yml"))
-            && !name.contains('/')
-            && !name.contains('\\')
-            && !name.starts_with('.');
-        if !ok_name {
-            continue;
-        }
-        let mut buf = Vec::new();
-        entry.read_to_end(&mut buf).map_err(|e| format!("读取 {} 失败：{}", name, e))?;
-        // 完整性校验：大小 + sha256 都要对上服务端清单
-        if let Some((_, size, sha)) = want.iter().find(|(n, _, _)| n == &name) {
-            if *size != 0 && *size != buf.len() as u64 {
-                return Err(format!("{} 大小不符（服务端 {} 实际 {}）", name, size, buf.len()));
-            }
-            if !sha.is_empty() {
-                let got = format!("{:x}", sha2::Sha256::digest(&buf));
-                if &got != sha {
-                    return Err(format!("{} 校验失败（sha256 不符）", name));
-                }
-            }
-        }
-        std::fs::write(dir.join(&name), &buf)
-            .map_err(|e| format!("写入 {} 失败：{}", name, e))?;
-        written.push(name);
-    }
-    if written.is_empty() {
-        return Err("模板包为空".to_string());
-    }
-    let stamp_json = serde_json::json!({
-        "version": version,
-        "fetched_at": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0),
-        "files": written,
-    });
-    std::fs::write(
-        &stamp,
-        serde_json::to_string_pretty(&stamp_json).unwrap_or_default(),
-    )
-    .map_err(|e| format!("写入模板版本戳失败：{}", e))?;
-    log::info!("templates pack synced: version={} files={:?}", version, written);
-    Ok(serde_json::json!({ "version": version, "changed": true, "files": written }))
-}
-
-/// 同步内置模板包（前端在登录后 / 起任务前调用）。
-///
-/// token 优先取前端传的新鲜 access token，缺省读本地 SQLite 的 auth_token。
-/// 无离线宽限：失败即清空缓存目录并报错——内置模板需联网获取。
-#[tauri::command]
-fn sync_templates(
-    token: Option<String>,
-    state: tauri::State<AppState>,
-) -> Result<serde_json::Value, String> {
-    let dir = templates_cache_dir(&state.data_dir);
-    let tok = match token.filter(|t| !t.trim().is_empty()) {
-        Some(t) => t,
-        None => match secure_storage::SecureStore::new(state.db.clone()).get_secure("auth_token") {
-            Ok(t) => t,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&dir);
-                let _ = std::fs::create_dir_all(&dir);
-                return Err(e);
-            }
-        },
-    };
-    if tok.trim().is_empty() {
-        // 未登录 → 视为没有内置模板（无离线宽限 + 不泄露）：连旧缓存一起清掉
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        return Err("未登录：内置模板需要登录后从服务端获取".to_string());
-    }
-    match fetch_template_pack(&dir, &tok) {
-        Ok(v) => Ok(v),
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&dir);
-            let _ = std::fs::create_dir_all(&dir);
-            Err(e)
-        }
-    }
-}
-
 /// P1（2026-10-09）：引擎完整性校验（fail-closed）。
 /// - 期望哈希为空（dev / 打包时 dist 缺失）→ 跳过校验（Ok）。
 /// - 哈希匹配 → Ok；不匹配或无法读取 → Err（调用方拒绝拉起引擎，不做 Python 回退）。
@@ -662,6 +493,7 @@ fn spawn_python(
     data_dir: &std::path::Path,
     hide_console: bool,
     lifecycle_token: &str,
+    local_api_token: &str,
 ) -> Result<Child, String> {
     // dev 构建（exe 在 Cargo target\ 下）：Python 代码走仓库实时源码
     // （2026-08-23 debug app「倒退」实锤：构建快照 target\debug\earlyz\api
@@ -683,11 +515,6 @@ fn spawn_python(
     let project_root = project_root_dev.as_deref().unwrap_or(project_root);
     let root_path = std::path::Path::new(project_root);
     // 数据根由启动入口解析一次（含迁移回退）；不得把它当资源根或再次 resolve。
-
-    // 内置模板包改服务端下发（2026-09-26）：安装包不再带 templates/，引擎读缓存目录。
-    // 引擎按请求实时读目录 → sync_templates 写完文件即生效，无需重启引擎。
-    let templates_dir = templates_cache_dir(data_dir);
-    let _ = std::fs::create_dir_all(&templates_dir);
     let parent_created = current_process_creation_time()?.to_string();
 
     // ① 编译产物优先：安装版 resources 布局 <root>\earlyz\server\server.exe
@@ -710,11 +537,11 @@ fn spawn_python(
         let mut cmd = Command::new(&server_exe);
                 cmd.current_dir(server_exe.parent().unwrap_or(root_path))
                     .env("EARLYZ_DATA_DIR", data_dir)
-                    .env("EARLYZ_TEMPLATES_DIR", &templates_dir)
                     .env("EARLYZ_OCR_MODELS", data_dir.join("ocr-models").to_string_lossy().to_string())
                     .env("EARLYZ_PARENT_PID", std::process::id().to_string())
             .env("EARLYZ_PARENT_CREATED", &parent_created)
             .env("EARLYZ_LIFECYCLE_TOKEN", lifecycle_token)
+            .env("EARLYZ_LOCAL_TOKEN", local_api_token)
             .env_remove("PYTHONPATH")
             .env_remove("VIRTUAL_ENV")
             .env_remove("PYTHONHOME")
@@ -807,11 +634,11 @@ fn spawn_python(
                                 cmd.arg(&server_py)
                                     .current_dir(server_py.parent().unwrap())
                                     .env("EARLYZ_DATA_DIR", data_dir)
-                                    .env("EARLYZ_TEMPLATES_DIR", &templates_dir)
                                     .env("EARLYZ_OCR_MODELS", data_dir.join("ocr-models").to_string_lossy().to_string())
                                     .env("EARLYZ_PARENT_PID", std::process::id().to_string())
                     .env("EARLYZ_PARENT_CREATED", &parent_created)
                     .env("EARLYZ_LIFECYCLE_TOKEN", lifecycle_token)
+                    .env("EARLYZ_LOCAL_TOKEN", local_api_token)
                     .env_remove("PYTHONPATH")
                     .env_remove("VIRTUAL_ENV")
                     .env_remove("PYTHONHOME")
@@ -1036,7 +863,7 @@ fn restart_service(name: String, state: tauri::State<AppState>) -> Result<String
                     if is_port_open(8765) {
                         return Err("端口 8765 被其他程序占用，早睡无法启动排版服务（不会强杀该程序）。请重启电脑后再打开早睡；若重启后仍失败，请截图联系客服。".into());
                     }
-            let mut child = spawn_python(&state.project_root, &state.data_dir, hide_console, &state.device_secret)?;
+            let mut child = spawn_python(&state.project_root, &state.data_dir, hide_console, &state.device_secret, &state.local_api_token)?;
             if let Err(health_error) = wait_for_python_health(
                 &mut child,
                 &state.device_secret,
@@ -1097,6 +924,13 @@ fn set_local_setting(
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// 本机 API token（EZI-0080）：webview 取到后随本地端点请求带 X-Local-Token。
+/// 只解锁本地能力（排版/模型配置/模板管理），云端仍须登录。
+#[tauri::command]
+fn get_local_token(state: tauri::State<AppState>) -> String {
+    state.local_api_token.clone()
 }
 
 #[tauri::command]
@@ -3877,6 +3711,11 @@ pub fn run() {
     let mut lifecycle_secret = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut lifecycle_secret);
     let device_secret = hex::encode(lifecycle_secret);
+    // EZI-0080：本机 API token（每会话随机）。引擎据它放行本地端点、webview 经 IPC 取到后
+    // 随请求带 X-Local-Token；不落盘、不进日志、不授予任何云端能力。
+    let mut local_api_secret = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut local_api_secret);
+    let local_api_token = hex::encode(local_api_secret);
 
     // Default: hide console windows for child processes
     let show_console = false;
@@ -3892,6 +3731,7 @@ pub fn run() {
         db: Arc::new(Mutex::new(conn)),
         device_id,
         device_secret,
+        local_api_token,
         project_root: project_root_str,
         data_dir,
         show_console: Mutex::new(false),
@@ -4078,7 +3918,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             update_check_delta,
             update_apply_delta,
-            sync_templates,
+            get_local_token,
             save_file,
             save_file_base64,
             get_window_size,
@@ -4120,24 +3960,9 @@ mod startup_tests {
     use super::{
         deploy_vc_runtime_to, find_file_recursive, find_project_root, libreoffice_validation_path,
         lifecycle_proof, normalize_single_archive_root, parse_content_range, replace_directory,
-        rewrite_venv_config, sha256, templates_cache_dir, verify_engine_integrity, verify_sha256,
+        rewrite_venv_config, sha256, verify_engine_integrity, verify_sha256,
         VC_RUNTIME_DLLS,
     };
-
-    #[test]
-    fn template_cache_uses_the_resolved_data_root_without_nesting() {
-        let roots = [
-            std::path::PathBuf::from("D:/fixture/install/data"),
-            std::path::PathBuf::from("D:/fixture/custom-data"),
-            std::path::PathBuf::from("D:/fixture/target/debug/dev-data"),
-            std::path::PathBuf::from("D:/fixture/legacy-fallback"),
-        ];
-        for data_dir in roots {
-            let cache = templates_cache_dir(&data_dir);
-            assert_eq!(cache, data_dir.join("earlyz-templates").join("current"));
-            assert!(!cache.starts_with(data_dir.join("data")));
-        }
-    }
 
     #[test]
     fn packaged_engine_is_found_from_resources_not_the_data_directory() {

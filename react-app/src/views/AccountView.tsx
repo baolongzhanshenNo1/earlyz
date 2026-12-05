@@ -460,7 +460,7 @@ export default function AccountView() {
               <span className="dot"></span>
               {memberActive
                 ? isByok
-                  ? "本地版会员"
+                  ? "本地引擎"
                   : "云端会员"
                 : "免费用户"}
             </span>
@@ -682,10 +682,10 @@ export default function AccountView() {
                       marginBottom: 2,
                     }}
                   >
-                    新用户免费排版
+                    云端排版试用
                   </div>
                   <div className="tiny">
-                    会员期内优先消耗会员权益
+                    只有云端引擎计次；本地引擎用自己的 Key，不计次
                     <br />
                     免费额度保留至会员到期
                   </div>

@@ -366,3 +366,158 @@ def test_llm_task_finish_transient_error_still_retries_in_background(monkeypatch
     with pytest.raises(RuntimeError):
         handler._finish_llm_task("tok", "task-transient", False)
     assert "started" in started
+
+
+def test_non_member_local_agent_does_not_open_ledger(monkeypatch: pytest.MonkeyPatch):
+    """EZI-0079：本地引擎/BYOK 任务不进 auth 账本。
+
+    旧实现 `_handle_agent_stream` 无条件 `_start_llm_task` → 非会员落到 plan=free，
+    `FREE_ACCOUNT_MONTHLY=3` 的每月上限发生在服务端，用户第 4 次本地排版被 403
+    「免费次数已用完」。付费面收敛后：只有 cloud 模式开单，本地不计次、不占并发槽。
+    """
+    handler = object.__new__(server.Handler)
+    handler.headers = {
+        "Authorization": "Bearer free-token",
+        "X-Device-FP": "DEVICE-LOCAL",
+        "X-Engine-Mode": "local",
+    }
+    handler._access_user = {"id": 9, "membership_expires_at": None}
+
+    calls = {"start": 0, "finish": 0}
+
+    def _start(*_a, **_k):
+        calls["start"] += 1
+        raise AssertionError("本地任务不得开账本")
+
+    def _finish(*_a, **_k):
+        calls["finish"] += 1
+        return {"status": "completed"}
+
+    handler._start_llm_task = _start
+    handler._finish_llm_task = _finish
+    handler._sse_start = lambda: None
+    events: list[dict] = []
+    handler._sse_send = lambda event: events.append(event)
+
+    import agent_loop
+
+    def fake_stream(*_args, **kwargs):
+        assert kwargs["engine_mode"] == "local"
+        yield {"type": "done", "reply": "ok", "changes": [], "success": True}
+
+    monkeypatch.setattr(agent_loop, "run_agent_stream", fake_stream)
+
+    handler._handle_agent_stream(b'{"message":"ping"}', "application/json")
+
+    assert calls["start"] == 0
+    assert calls["finish"] == 0
+    assert any(ev.get("type") == "done" for ev in events)
+
+
+def test_member_cloud_agent_still_opens_ledger(monkeypatch: pytest.MonkeyPatch):
+    """护栏：云端会员任务仍必须开单（账本管并发与额度，别把云端一起关掉）。"""
+    future = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+    handler = object.__new__(server.Handler)
+    handler.headers = {
+        "Authorization": "Bearer member-token",
+        "X-Device-FP": "DEVICE-CLOUD",
+    }
+    handler._access_user = {
+        "id": 7, "email": "m@example.com",
+        "membership_expires_at": future, "plan": "month",
+    }
+
+    calls = {"start": 0, "finish": 0}
+
+    def _start(*_a, **_k):
+        calls["start"] += 1
+        return {"task_id": "t1"}
+
+    def _finish(*_a, **_k):
+        calls["finish"] += 1
+        return {"status": "completed"}
+
+    handler._start_llm_task = _start
+    handler._finish_llm_task = _finish
+    handler._sse_start = lambda: None
+    events: list[dict] = []
+    handler._sse_send = lambda event: events.append(event)
+
+    import agent_loop
+
+    def fake_stream(*_args, **kwargs):
+        assert kwargs["engine_mode"] == "cloud"
+        yield {"type": "done", "reply": "ok", "changes": [], "success": True}
+
+    monkeypatch.setattr(agent_loop, "run_agent_stream", fake_stream)
+
+    handler._handle_agent_stream(b'{"message":"ping"}', "application/json")
+
+    assert calls["start"] == 1
+    assert calls["finish"] == 1
+
+
+# ── EZI-0080：本机 token 解锁本地、云端仍须登录 ──────────────────────────
+
+def test_local_token_grants_access_without_login(monkeypatch: pytest.MonkeyPatch):
+    """本机 token 正确 → 本地端点放行，且完全不做 auth 网络校验。"""
+    monkeypatch.setattr(server, "LOCAL_API_TOKEN", "tok-local-123")
+    handler = object.__new__(server.Handler)
+    handler.headers = {"X-Local-Token": "tok-local-123"}
+
+    def _boom():
+        raise AssertionError("本机 token 命中时不得再走 _verify_token（离线必须可用）")
+
+    handler._verify_token = _boom
+    assert handler._check_access() == (True, "")
+    assert handler._access_user is None  # token-only：引擎模式解析落到 local
+
+
+def test_missing_or_wrong_local_token_falls_back_to_login(monkeypatch: pytest.MonkeyPatch):
+    """没带/带错 token → 退回登录闸门（旧客户端与浏览器 dev 行为不变）。"""
+    monkeypatch.setattr(server, "LOCAL_API_TOKEN", "tok-local-123")
+    handler = object.__new__(server.Handler)
+    handler.headers = {"X-Local-Token": "wrong"}
+    handler._verify_token = lambda: None
+    assert handler._check_access() == (False, "请先登录")
+
+
+def test_empty_local_token_config_never_opens(monkeypatch: pytest.MonkeyPatch):
+    """未注入 token（旧壳/CLI）→ 本机 token 闸门恒关，不允许裸奔。"""
+    monkeypatch.setattr(server, "LOCAL_API_TOKEN", "")
+    handler = object.__new__(server.Handler)
+    handler.headers = {"X-Local-Token": ""}
+    handler._verify_token = lambda: None
+    assert handler._check_access() == (False, "请先登录")
+
+
+def test_cloud_without_login_refused_before_ledger(monkeypatch: pytest.MonkeyPatch):
+    """无登录态请求云端 → 明确 need_login，不进账本、不进 agent（token 不授予云端）。"""
+    handler = object.__new__(server.Handler)
+    handler.headers = {"X-Local-Token": "tok", "X-Engine-Mode": "cloud", "X-Task-ID": "t-cloud"}
+    handler._access_user = None
+    started = {"n": 0}
+
+    def _start(*_a, **_k):
+        started["n"] += 1
+        return {"task_id": "t-cloud"}
+
+    handler._start_llm_task = _start
+    handler._finish_llm_task = lambda *_a, **_k: {"status": "completed"}
+    handler._sse_start = lambda: None
+    events: list[dict] = []
+    handler._sse_send = lambda event: events.append(event)
+
+    import agent_loop
+
+    def _no_agent(*_a, **_k):
+        raise AssertionError("云端无登录不应进入 agent")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(agent_loop, "run_agent_stream", _no_agent)
+
+    handler._handle_agent_stream(b'{"message":"ping"}', "application/json")
+
+    assert started["n"] == 0
+    assert any(ev.get("need_login") for ev in events)
+    assert any(ev.get("type") == "done" for ev in events)
