@@ -153,11 +153,25 @@ export default function WelcomeView() {
 .form-panel::-webkit-scrollbar { display: none; }
 .form-panel > .auth-wrap, .form-panel > .skip-link { flex-shrink: 0; }
 .skip-link {
-  margin-top: 18px; border: 0; cursor: pointer;
+  margin-top: 14px; border: 0; cursor: pointer;
   color: var(--dm-accent); background: var(--dm-accent-soft);
   font-size: 12.5px; font-weight: 550; padding: 7px 16px; border-radius: 999px;
   text-decoration: none;
   transition: background .15s linear;
+  /* 🔴 必须永远点得到（2026-12-06 用户报「点先去试试进不去」根因）：
+     窗口 674px 高时带 ?reason= 提示条会把内容撑到 726px，跳过按钮被顶到
+     y=666..698（视口外 24px）；而 .form-panel 隐藏了滚动条 → 用户看不出来要滚，
+     点它等于点在空气里。sticky 把按钮钉在面板底部，任何窗口高度都可见可点。 */
+  position: sticky; bottom: 12px; align-self: center;
+  z-index: 3;
+  box-shadow: 0 6px 18px rgba(0,0,0,.10);
+}
+/* 短窗口（≤720px 内容高）压缩纵向节奏：EarlyZ 默认窗口 1401×842@125% = 674 CSS px，
+   带一条 ?reason= 提示条就撑到 726px → 卡片底部和跳过按钮一起被推出视口 */
+@media (max-height: 720px) {
+  .form-panel { padding-top: 18px; padding-bottom: 14px; }
+  .form-panel .auth-card { padding-top: 24px; padding-bottom: 20px; }
+  .skip-link { margin-top: 10px; }
 }
 .skip-link:hover { background: var(--dm-accent-line); }
 .page-close {

@@ -437,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self._cors_headers()
         self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Device-FP, X-Engine-Mode, X-Task-ID, X-Conv-ID, X-Spec-Pack, X-EarlyZ-Lifecycle-Challenge, X-EarlyZ-Lifecycle-Proof")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Local-Token, X-Device-FP, X-Engine-Mode, X-Task-ID, X-Conv-ID, X-Spec-Pack, X-EarlyZ-Lifecycle-Challenge, X-EarlyZ-Lifecycle-Proof")
         self.end_headers()
 
     def do_GET(self):

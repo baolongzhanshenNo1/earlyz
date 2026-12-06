@@ -11,6 +11,8 @@ export interface ChatMessageProps {
   isLastResult: boolean;
   /** 是否正在流式输出（显示光标/闪烁） */
   streaming: boolean;
+  /** 等待占位文案用「文字扫光」渲染（如「思考中…」；正文不可用，见 TextShimmer） */
+  shimmer?: boolean;
 }
 export type ChatMessageComponent = React.ComponentType<ChatMessageProps>;
 

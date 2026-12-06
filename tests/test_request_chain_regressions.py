@@ -521,3 +521,18 @@ def test_cloud_without_login_refused_before_ledger(monkeypatch: pytest.MonkeyPat
     assert started["n"] == 0
     assert any(ev.get("need_login") for ev in events)
     assert any(ev.get("type") == "done" for ev in events)
+
+
+def test_cors_preflight_allows_local_token_header():
+    """真机断链（2026-12-06）：前端每个请求都带 X-Local-Token，预检没放行它 →
+    浏览器直接 block（Failed to fetch），本机 token 放行逻辑形同不存在。
+
+    单测走进程内调用不触发预检，所以这里钉住 Allow-Headers 那份字面量：
+    少一个头就是真机全站打不开，不能靠「看着没问题」。
+    """
+    src = (API_DIR / "server.py").read_text(encoding="utf-8")
+    marker = '"Access-Control-Allow-Headers"'
+    assert src.count(marker) == 1, "Allow-Headers 只应有一处真相源"
+    line = next(l for l in src.splitlines() if marker in l)
+    for header in ("X-Local-Token", "Authorization", "Content-Type", "X-Spec-Pack"):
+        assert header in line, f"预检白名单缺 {header}"
