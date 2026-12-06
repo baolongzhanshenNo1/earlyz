@@ -4,7 +4,7 @@
 // 样式：源文件 <style scoped> 全量平移 → 组件内 <style>；class 名保留
 // 动效：全库 linear（含弹窗 ez-fade/ez-modal-in 等价 transition，无 spring）
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { PasswordInput } from "@/components/PasswordInput";
 import { isImeComposing } from "@/lib/ime";
 import { AnimatePresence, motion, type Variants } from "motion/react";
@@ -104,6 +104,13 @@ export default function AccountView() {
   const logout = useAuthStore((s) => s.logout);
   const loadMembership = useAuthStore((s) => s.loadMembership);
   const isLoggedIn = useIsLoggedIn();
+
+  // 未登录却开着账号面板（会话过期/退出登录的残留）：直接收起面板，**不要**在这里 Navigate
+  // 到 /welcome——AppShell 是常驻路由，面板状态是内存态；用 <Navigate> 当守卫会形成
+  // 「进主界面→面板立即把用户踢回欢迎页→点先去试试→再被踢回」的死循环（2026-12-06 排查）。
+  useEffect(() => {
+    if (!isLoggedIn && accountOpen) closeAccountUi();
+  }, [isLoggedIn, accountOpen, closeAccountUi]);
   const email = useEmail();
   const uid = useAuthStore((s) => s.user?.uid);
   const memberActive = useIsMember();
@@ -438,8 +445,7 @@ export default function AccountView() {
       </div>
       <div className="sw-content">
       <div className="account acc-page">
-      {/* ═══ 未登录：跳转欢迎页（2026-09-22 登录注册重构；面板仅登录态可开，兜底仍保留） ═══ */}
-      {!isLoggedIn && accountOpen && <Navigate to="/welcome" replace />}
+      {/* ═══ 未登录：面板已由上面的 effect 收起（不再用 Navigate 当路由守卫） ═══ */}
 
       {/* ═══ 已登录：身份 + 会员状态 + 免费额度 + 设备 + 历史 ═══ */}
       {isLoggedIn && (

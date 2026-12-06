@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "EarlyZ",
-  "version": "0.1.93",
+  "version": "0.1.95",
   "identifier": "com.earlyz.desktop",
   "build": {
     "frontendDist": "../../react-app/dist",

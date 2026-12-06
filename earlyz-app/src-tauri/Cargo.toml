@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.1.93"
+version = "0.1.95"
 description = "EarlyZ_Rename_UI Desktop Agent — 文档排版管理平台"
 authors = ["EarlyZ_Rename_UI"]
 license = "AGPL-3.0-only"

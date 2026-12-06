@@ -478,6 +478,47 @@
 }
 @keyframes ccSweep { 0% { left: -300px; } 90%, 100% { left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .cc-status[data-state="running"]::after { animation: none; } }
+/* 思考态改用「文字扫光」承载动感（见 .ez-shimmer）：同一行两条扫光方向/速度都不同 → 互相打架，
+   所以 think 把行扫光关掉、work（搬砖中）保留原扫光。2026-12-06 移植 Text Shimmer 时定。 */
+.cc-status.think[data-state="running"]::after { display: none; }
+
+/* ══ 文字扫光 Text Shimmer（移植 E:\Tools\UI\文本\Text Shimmer / beui text-shimmer）══
+   2026-12-06 第一版「不明显」→ 按实测调强（headless 逐帧采样文字亮度）：
+     · 峰色 muted → **纯白**（峰值 237 → 255，肉眼才看出是光带）
+     · 单芯 → **三重亮带**（220% 宽，短文案在一次周期里过 3 道，标签 Δ亮 76 → 92）
+     · 2.5s → **2.0s**（扫得更勤）
+   只为等待/装饰性文案服务（文字被渐变着色，正文不可用）。 */
+.ez-shimmer {
+  display: inline-block;
+  background-image: linear-gradient(
+    100deg,
+    var(--text-muted) 0%,
+    #ffffff 16%,
+    var(--text-muted) 32%,
+    #ffffff 48%,
+    var(--text-muted) 64%,
+    #ffffff 80%,
+    var(--text-muted) 100%
+  );
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation-name: ezShimmer;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+@keyframes ezShimmer { from { background-position: 220% 0; } to { background-position: -220% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ez-shimmer {
+    animation: none;
+    background-image: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
+  }
+}
 /* 颜文字吉祥物（2026-11-21）：文字而非图标 → 不反色、给正文色；
    字体单独钉雅黑/MS Gothic——这两串字里 ๑ 走泰文、̀ 走日文，跟正文链会跨字库 */
 .cc-face {

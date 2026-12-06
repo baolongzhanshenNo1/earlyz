@@ -12,6 +12,7 @@ import { motion } from "motion/react";
 import { T_NORMAL } from "@/lib/motion";
 import { useT } from "@/lib/i18n";
 import { downloadResult } from "@/lib/api";
+import TextShimmer from "@/components/TextShimmer";
 import { useGuideStore } from "@/stores/guide";
 import type { ChatMessageProps } from "@/app/chat-contracts";
 
@@ -87,7 +88,7 @@ function planBasis(
 /* ═══ 组件 ═══ */
 
 export function ChatMessage(props: ChatMessageProps) {
-  const { msg, streaming } = props;
+  const { msg, streaming, shimmer = false } = props;
   const { t } = useT();
   const [downloading, setDownloading] = useState(false);
   // 2026-10-08：PDF 产物额外提供 Word 下载（导出 PDF 后产物指针即 PDF——
@@ -215,11 +216,18 @@ export function ChatMessage(props: ChatMessageProps) {
 
           {/* Content */}
           {isAgent ? (
-            <div
-              className="bubble-content markdown"
-              onClick={openMarkdownLink}
-              dangerouslySetInnerHTML={{ __html: renderedHtml }}
-            />
+            shimmer ? (
+              /* 等待占位（如「思考中…」）：文字扫光代替静态灰字（移植 Text Shimmer） */
+              <div className="bubble-content">
+                <TextShimmer>{msg.content}</TextShimmer>
+              </div>
+            ) : (
+              <div
+                className="bubble-content markdown"
+                onClick={openMarkdownLink}
+                dangerouslySetInnerHTML={{ __html: renderedHtml }}
+              />
+            )
           ) : (
             <div className="bubble-content">{msg.content}</div>
           )}

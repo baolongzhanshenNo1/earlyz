@@ -6,9 +6,9 @@
  * 云端 LLM 会员：模型行禁用（照常拉取列表正常显示），提醒无法选择模型。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { activateLlmProvider, fetchLlmModels, getLlmConfig, type LlmProfile } from "@/lib/api";
-import { T_MENU } from "@/lib/motion";
+import { T_MENU, T_MORPH } from "@/lib/motion";
 import type { ModelPickerProps } from "@/app/chat-contracts";
 import EffortPanel from "./EffortPanel";
 
@@ -48,6 +48,10 @@ export default function ModelPicker({
   const [modelsError, setModelsError] = useState("");
   // 供应商分组折叠态（只记用户手动切换过的；未记的按默认：使用中的展开、其余折叠）
   const [folded, setFolded] = useState<Record<string, boolean>>({});
+  // 面板高度：移植 transaction-list 的 useMeasure + animate({height}) 手法——
+  // 内容变了先量出自然高度，外层 motion 再弹性过渡（卡片自己「长出来」，不跳变）。
+  const panelInner = useRef<HTMLDivElement | null>(null);
+  const [panelH, setPanelH] = useState(0);
 
   // 外部点击关闭（document mousedown，组件内 addEventListener/cleanup）
   useEffect(() => {
@@ -99,6 +103,19 @@ export default function ModelPicker({
   useEffect(() => {
     void loadModels();
   }, [convId, loadModels]);
+
+  // 面板自然高度测量：菜单（两行）与模型列表（分组+行）高度差很大，
+  // 换内容时由 ResizeObserver 重新量，外层再过渡——这就是 transaction-list 的 morph 手感。
+  useEffect(() => {
+    const el = panelInner.current;
+    if (!el || !menuOpen || view === "effort") return;
+    const ro = new ResizeObserver((entries) => {
+      for (const en of entries) setPanelH(en.contentRect.height);
+    });
+    ro.observe(el);
+    setPanelH(el.offsetHeight);
+    return () => ro.disconnect();
+  }, [menuOpen, view]);
 
   const eff = normalizeEffort(effort) || "high"; // 空=默认档（dsh 默认 high）：class/高亮/面板统一归一，避免 e- 无色
   const effortLabel = EFFORT_NAMES[eff] || "High";
@@ -167,7 +184,8 @@ export default function ModelPicker({
 
   return (
     <div ref={rootEl} className="model-picker" onClick={(e) => e.stopPropagation()}>
-      {/* ── 触发器：模型 + 推理等级（dsh 合一显示） ── */}
+      {/* ── 触发器：模型 + 推理等级（dsh 合一显示）。模型名换值时扫入（参考件的共享元素位移，
+             这里退一步做成换值过渡：两个元素抢同一个 layoutId 会在关闭瞬间打架） ── */}
       <button
         className={`mp-trigger${cloudMember ? " locked" : ""}`}
         title={
@@ -177,43 +195,133 @@ export default function ModelPicker({
         }
         onClick={toggleMenu}
       >
-        <span className="mp-name">{triggerLabel}</span>
+        <motion.span
+          key={triggerLabel}
+          className="mp-name"
+          initial={{ opacity: 0, y: 5 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={T_MENU}
+        >
+          {triggerLabel}
+        </motion.span>
         <span className={`mp-effort e-${eff}`}>{effortLabel}</span>
         <svg className={`mp-chevron${menuOpen ? " up" : ""}`} width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
       </button>
 
-      {/* ── 第一层：菜单（dsh 两行） ── */}
-      {menuOpen && view === "menu" && (
+      {/* ── 菜单 / 模型列表：同一张卡片换内容，高度自己「长出来」（transaction-list 手法：
+             量自然高度 → animate({height})；这里用 ResizeObserver 替代它的 useMeasure） ── */}
+      {menuOpen && view !== "effort" && (
         <motion.div
-          className="mp-menu"
+          className="mp-panel"
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: panelH || 0 }}
+          transition={T_MORPH}
           onClick={(e) => e.stopPropagation()}
-          initial={{ opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={T_MENU}
         >
-          {cloudMember && (
-            <div className="mp-row-cloud">云端引擎使用早睡提供的云端模型，无需选择；推理等级可用。</div>
-          )}
-          <button className={`mp-row${cloudMember ? " disabled" : ""}`} onClick={openModels}>
-            <span className="mp-row-label">模型</span>
-            <span className="mp-row-value">
-              {cloudMember ? (
-                <span className="mp-model-cur">{cloudModelLabel}</span>
-              ) : (
-                <>
-                  <span className="mp-model-cur">{model || "默认"}</span>
-                  <svg className="mp-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
-                </>
-              )}
-            </span>
-          </button>
-          <button className="mp-row" onClick={openEffort}>
-            <span className="mp-row-label">推理等级</span>
-            <span className="mp-row-value">
-              <span className={`mp-effort e-${eff}`}>{effortLabel}</span>
-              <svg className="mp-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
-            </span>
-          </button>
+          <div ref={panelInner} className="mp-panel-inner">
+            {view === "menu" ? (
+              <motion.div key="menu" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={T_MENU}>
+                {cloudMember && (
+                  <div className="mp-row-cloud">云端引擎使用早睡提供的云端模型，无需选择；推理等级可用。</div>
+                )}
+                <button className={`mp-row${cloudMember ? " disabled" : ""}`} onClick={openModels}>
+                  <span className="mp-row-label">模型</span>
+                  <span className="mp-row-value">
+                    {cloudMember ? (
+                      <span className="mp-model-cur">{cloudModelLabel}</span>
+                    ) : (
+                      <>
+                        <span className="mp-model-cur">{model || "默认"}</span>
+                        <svg className="mp-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
+                      </>
+                    )}
+                  </span>
+                </button>
+                <button className="mp-row" onClick={openEffort}>
+                  <span className="mp-row-label">推理等级</span>
+                  <span className="mp-row-value">
+                    <span className={`mp-effort e-${eff}`}>{effortLabel}</span>
+                    <svg className="mp-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
+                  </span>
+                </button>
+              </motion.div>
+            ) : (
+              <motion.div key="models" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={T_MENU}>
+                <button className="mp-back" onClick={backToMenu}>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
+                  模型
+                </button>
+                {modelsLoading ? (
+                  <div className="mp-note">加载模型列表…</div>
+                ) : (
+                  <div className="mp-models">
+                    {groups.map((g) => {
+                      const gk = g.pid || "cloud";
+                      const open = isOpen(g);
+                      const isOn = isActiveGroup(g);
+                      const single = g.models.length === 1 ? g.models[0].name : "";
+                      return (
+                        <div key={gk} className={`mp-group${isOn ? " on" : ""}${open ? " open" : ""}`}>
+                          {g.pname && (
+                            <button
+                              type="button"
+                              className="mp-group-head"
+                              aria-expanded={open}
+                              onClick={() => toggleGroup(g)}
+                              title={open ? "收起" : "展开"}
+                            >
+                              <svg className="mp-group-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="9 18 15 12 9 6" />
+                              </svg>
+                              <span className="mp-group-name" title={g.pname}>{g.pname}</span>
+                              {isOn && <em className="mp-group-on">使用中</em>}
+                              <span className="mp-group-meta" title={open ? `${g.models.length} 个模型` : single || `${g.models.length} 个模型`}>{open ? `${g.models.length} 个模型` : single || `${g.models.length} 个模型`}</span>
+                            </button>
+                          )}
+                          {/* 分组展开/收起：高度弹性过渡（参考件「行点开变详情卡」那段动效，
+                              这里改用在「供应商 ⇄ 它的模型列表」上——模型本身没有详情可展开） */}
+                          <AnimatePresence initial={false}>
+                            {open && (
+                              <motion.div
+                                key="rows"
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: "auto", opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={T_MORPH}
+                                style={{ overflow: "hidden" }}
+                              >
+                                {g.models.length ? (
+                                  g.models.map((m) => (
+                                    <button
+                                      key={gk + ":" + m.id}
+                                      className={`mp-model${m.id === model && (!g.pid || isOn) ? " on" : ""}`}
+                                      disabled={cloudMember}
+                                      onClick={() => void selectModel(g.pid, m.id)}
+                                    >
+                                      <span className="mp-model-name">{m.name}</span>
+                                      {m.id === model && (!g.pid || isOn) && (
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                                      )}
+                                    </button>
+                                  ))
+                                ) : (
+                                  <div className="mp-note">该供应商还没有模型（到设置里「获取模型」）</div>
+                                )}
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      );
+                    })}
+                    {modelsError && <div className="mp-note mp-error">{modelsError}</div>}
+                    {!groups.length && !modelsError && (
+                      <div className="mp-note">列表为空：请先在「模型设置」添加供应商</div>
+                    )}
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </div>
         </motion.div>
       )}
 
@@ -231,75 +339,6 @@ export default function ModelPicker({
             onChangeEffort={onChangeEffort}
             onClose={backToMenu}
           />
-        </motion.div>
-      )}
-
-      {/* ── 第二层：模型列表 ── */}
-      {menuOpen && view === "models" && (
-        <motion.div
-          className="mp-models-panel"
-          onClick={(e) => e.stopPropagation()}
-          initial={{ opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={T_MENU}
-        >
-          <button className="mp-back" onClick={backToMenu}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
-            模型
-          </button>
-          {modelsLoading ? (
-            <div className="mp-note">加载模型列表…</div>
-          ) : (
-            <div className="mp-models">
-              {groups.map((g) => {
-                const gk = g.pid || "cloud";
-                const open = isOpen(g);
-                const isOn = isActiveGroup(g);
-                const single = g.models.length === 1 ? g.models[0].name : "";
-                return (
-                  <div key={gk} className={`mp-group${isOn ? " on" : ""}${open ? " open" : ""}`}>
-                    {g.pname && (
-                      <button
-                        type="button"
-                        className="mp-group-head"
-                        aria-expanded={open}
-                        onClick={() => toggleGroup(g)}
-                        title={open ? "收起" : "展开"}
-                      >
-                        <svg className="mp-group-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="9 18 15 12 9 6" />
-                        </svg>
-                        <span className="mp-group-name" title={g.pname}>{g.pname}</span>
-                        {isOn && <em className="mp-group-on">使用中</em>}
-                        <span className="mp-group-meta" title={open ? `${g.models.length} 个模型` : single || `${g.models.length} 个模型`}>{open ? `${g.models.length} 个模型` : single || `${g.models.length} 个模型`}</span>
-                      </button>
-                    )}
-                    {open && (g.models.length ? (
-                      g.models.map((m) => (
-                        <button
-                          key={gk + ":" + m.id}
-                          className={`mp-model${m.id === model && (!g.pid || isOn) ? " on" : ""}`}
-                          disabled={cloudMember}
-                          onClick={() => void selectModel(g.pid, m.id)}
-                        >
-                          <span className="mp-model-name">{m.name}</span>
-                          {m.id === model && (!g.pid || isOn) && (
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-                          )}
-                        </button>
-                      ))
-                    ) : (
-                      <div className="mp-note">该供应商还没有模型（到设置里「获取模型」）</div>
-                    ))}
-                  </div>
-                );
-              })}
-              {modelsError && <div className="mp-note mp-error">{modelsError}</div>}
-              {!groups.length && !modelsError && (
-                <div className="mp-note">列表为空：请先在「模型设置」添加供应商</div>
-              )}
-            </div>
-          )}
         </motion.div>
       )}
 
@@ -329,15 +368,16 @@ export default function ModelPicker({
 .mp-chevron { color: var(--text-muted); transition: transform 180ms linear; }
 .mp-chevron.up { transform: rotate(180deg); }
 
-/* ── 第一层：菜单（dsh 图2：白卡两行） ── */
-.mp-menu {
+/* ── 面板（菜单 / 模型列表共用一张卡：同宽，高度由内容弹性过渡 = transaction-list 手法） ── */
+.mp-panel {
   position: absolute; bottom: calc(100% + 8px); right: 0;
-  width: 268px; z-index: 80;
+  width: 336px; z-index: 80; overflow: hidden;
   background: var(--surface-container);
   border: 1px solid var(--border-subtle);
-  border-radius: 12px; padding: 6px;
+  border-radius: 12px;
   box-shadow: 0 12px 32px rgba(0,0,0,.18);
 }
+.mp-panel-inner { padding: 6px; }
 .mp-row-cloud {
   font-size: 11.5px; line-height: 1.5; color: var(--text-muted);
   background: var(--surface-hover); border-radius: 8px;
@@ -360,15 +400,7 @@ export default function ModelPicker({
 /* ── Effort 黑卡层 ── */
 .mp-effort-layer { bottom: calc(100% + 8px); right: 0; }
 
-/* ── 模型列表层 ── */
-.mp-models-panel {
-  position: absolute; bottom: calc(100% + 8px); right: 0;
-  width: 336px; z-index: 80;
-  background: var(--surface-container);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px; padding: 6px;
-  box-shadow: 0 12px 32px rgba(0,0,0,.18);
-}
+/* ── 模型列表层（卡壳复用 .mp-panel，这里只管内部节奏） ── */
 .mp-back {
   display: inline-flex; align-items: center; gap: 6px;
   background: none; border: none; cursor: pointer;

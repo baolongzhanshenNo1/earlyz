@@ -37,6 +37,7 @@ import {
   type RoleProbeResult,
 } from "@/lib/api";
 import ChatMessage from "@/components/ChatMessage";
+import TextShimmer from "@/components/TextShimmer";
 import ChatInput from "@/components/ChatInput";
 import { MascotFace } from "@/components/MascotFace";
 import { MASCOT_LABELS, MASCOT_DONE_LABEL } from "@/lib/mascot";
@@ -1669,9 +1670,19 @@ export default function ChatView() {
           {taskOwnerView && flowCurrent && (
             <div className={`cc-status ${flowCurrent.kind}`} data-state="running">
               <MascotFace mood={flowCurrent.kind === "think" ? "think" : "work"} />
-              <span className="cc-label">{MASCOT_LABELS[flowCurrent.kind === "think" ? "think" : "work"]}</span>
+              {flowCurrent.kind === "think" ? (
+                /* 思考态文案走「文字扫光」（移植 Text Shimmer）；行扫光由 CSS 在 think 态关掉 */
+                <TextShimmer className="cc-label">{MASCOT_LABELS.think}</TextShimmer>
+              ) : (
+                <span className="cc-label">{MASCOT_LABELS.work}</span>
+              )}
               <span className="cc-sep" aria-hidden="true" />
-              <span className="cc-detail">{flowCurrent.text}</span>
+              {flowCurrent.kind === "think" ? (
+                /* 详情行一起扫：长句子才有面积，单扫标签（4 个字）用户看不出动静 */
+                <TextShimmer className="cc-detail">{flowCurrent.text}</TextShimmer>
+              ) : (
+                <span className="cc-detail">{flowCurrent.text}</span>
+              )}
             </div>
           )}
 
@@ -1681,6 +1692,8 @@ export default function ChatView() {
               msg={{ id: "streaming", role: "agent", content: streamingText, timestamp: Date.now() }}
               isLastResult={false}
               streaming={true}
+              /* 还没吐出第一个字时的占位「思考中…」→ 文字扫光（真内容一到就退回普通 markdown） */
+              shimmer={streamingText.trim() === t("chat.thinking")}
             />
           )}
 
